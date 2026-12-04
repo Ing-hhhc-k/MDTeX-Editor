@@ -47,6 +47,13 @@ export function imageType(bytes) {
   if(bytes.subarray(0,2).toString()==='BM')return 'bmp'
   throw new Error('不是受支持的 PNG/JPEG/GIF/WebP/BMP 图片')
 }
+export function localImagePath(src,baseDir) {
+  if(/^file:/i.test(src))return fileURLToPath(src)
+  if(/^[a-z][a-z\d+.-]*:/i.test(src)&&!path.win32.isAbsolute(src))throw new Error('不支持的图片地址')
+  let decoded=src
+  try{decoded=decodeURIComponent(src)}catch{}
+  return path.resolve(baseDir,decoded)
+}
 export async function readImage(src,baseDir) {
   let bytes
   if(/^data:/i.test(src)) {
@@ -55,23 +62,17 @@ export async function readImage(src,baseDir) {
     if(match[1].length>28*1024*1024)throw new Error('图片超过 20 MB')
     bytes=Buffer.from(match[1],'base64')
   } else {
-    let file
-    if(/^file:/i.test(src))file=fileURLToPath(src)
-    else {
-      if(/^[a-z][a-z\d+.-]*:/i.test(src)&&!path.win32.isAbsolute(src))throw new Error('不支持的图片地址')
-      let decoded=src;try{decoded=decodeURIComponent(src)}catch{}
-      file=path.isAbsolute(decoded)?decoded:path.resolve(baseDir,decoded)
-    }
+    const file=localImagePath(src,baseDir)
     if((await fs.stat(file)).size>20*1024*1024)throw new Error('图片超过 20 MB')
     bytes=await fs.readFile(file)
   }
   if(bytes.length>20*1024*1024)throw new Error('图片超过 20 MB')
   return {bytes,extension:imageType(bytes)}
 }
-export async function collectAssets(text,baseDir,{inline=false}={}) {
+export async function collectAssets(text,baseDir,{inline=false,embeddedOnly=false}={}) {
   const replacements=[],files=new Map();let total=0
   for(const node of imageNodes(text)) {
-    if(remoteImage(node.url))continue
+    if(remoteImage(node.url)||embeddedOnly&&!/^data:/i.test(node.url))continue
     let asset
     try{asset=await readImage(node.url,baseDir)}catch(e){throw new Error(`无法整理图片 ${node.url.slice(0,100)}：${e.message}`)}
     const name=createHash('sha256').update(asset.bytes).digest('hex').slice(0,24)+'.'+asset.extension

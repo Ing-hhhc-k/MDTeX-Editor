@@ -4,6 +4,7 @@ const {_electron}=require('@playwright/test'),assert=require('node:assert/strict
  const app=await _electron.launch({executablePath:process.env.MDTEX_PACKAGED_TEST?path.resolve('MDTeX.exe'):undefined,args:process.env.MDTEX_PACKAGED_TEST?[]:['.'],env,timeout:60000})
  try{
   const page=await app.firstWindow(),errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error(e.stack)});await page.waitForSelector('.prose');await app.evaluate(({BrowserWindow,dialog})=>{const w=BrowserWindow.getAllWindows()[0];w.show();w.focus();dialog.showMessageBoxSync=()=>1})
+  await page.getByRole('button',{name:'新建文档',exact:true}).click()
   const mode=async name=>{await page.getByRole('button',{name,exact:true}).click();await page.evaluate(()=>new Promise(requestAnimationFrame));await page.evaluate(()=>new Promise(requestAnimationFrame))},source=page.getByRole('textbox',{name:'Markdown 源码'}),latex=page.getByRole('textbox',{name:'LaTeX 源码'})
   const load=async text=>{await mode('源码');await source.fill(text);await mode('编辑')},open=()=>page.getByRole('button',{name:'插入公式 Ctrl+Shift+M'}).click(),radio=name=>page.getByRole('radio',{name,exact:true}),confirm=()=>page.getByRole('button',{name:/^(插入公式|更新公式)$/,exact:true}).click()
   const css=el=>el.evaluate(node=>{const s=getComputedStyle(node);return s.textAlign==='start'?'left':s.textAlign}),align=value=>page.getByRole('button',{name:{left:'段落靠左',center:'段落居中',right:'段落靠右'}[value],exact:true}).click()

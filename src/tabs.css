@@ -16,3 +16,7 @@
 .outline button.outline-active .outline-dot{background:currentColor}
 .external-change{display:flex;align-items:center;gap:10px;padding:10px 20px;background:var(--tone-f3f3f3,#f3f3f3);border-bottom:1px solid var(--border);font-size:12.5px;flex-wrap:wrap;flex-shrink:0}
 .external-change span{flex:1;min-width:200px}.external-change button{border:1px solid var(--tone-dddddd,#ddd);border-radius:4px;padding:5px 8px;background:var(--tone-ffffff,#fff)}
+
+.prose[contenteditable="true"] .local-image img,.prose[contenteditable="true"] .local-image .image-error{cursor:pointer}
+.image-address{display:none}
+.prose[contenteditable="true"] .image-address{display:block;margin-top:4px;font-size:.8em;color:var(--tone-686868,#686868);overflow-wrap:anywhere;user-select:text;cursor:text}

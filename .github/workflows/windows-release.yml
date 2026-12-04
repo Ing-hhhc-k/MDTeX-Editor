@@ -70,6 +70,10 @@ jobs:
         env:
           MDTEX_PACKAGED_TEST: '1'
         run: node tests/v055-enhancements.cjs
+      - name: Verify packaged tutorial, image addresses and file tools
+        env:
+          MDTEX_PACKAGED_TEST: '1'
+        run: node tests/v056.cjs
       - name: Publish Windows ZIP
         shell: pwsh
         env:

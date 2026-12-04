@@ -3,6 +3,7 @@ contextBridge.exposeInMainWorld('desktop', {
   initialState: ipcRenderer.sendSync('storage:bootstrap'),
   ready: () => ipcRenderer.invoke('app:ready'),
   copyText: text => ipcRenderer.invoke('clipboard:write-text', text),
+  openWebLink: href => ipcRenderer.invoke('app:open-web-link', href),
   saveSession: data => {const result=ipcRenderer.sendSync('storage:session',data);if(result.error)throw new Error(result.error);return result},
   setPreference: (key,value) => ipcRenderer.invoke('storage:preference',{key,value}),
   openDataFolder: () => ipcRenderer.invoke('storage:open'),
@@ -26,6 +27,7 @@ contextBridge.exposeInMainWorld('desktop', {
   detachDraft: data => ipcRenderer.invoke('draft:detach', data),
   importImage: data => ipcRenderer.invoke('image:import', data),
   previewImage: data => ipcRenderer.invoke('image:preview', data),
+  imageLocation: data => ipcRenderer.invoke('image:location', data),
   exportZip: data => ipcRenderer.invoke('file:export', data),
   workspace: Object.fromEntries(['open','list','read','create','rename','delete'].map(name=>[name,(...args)=>ipcRenderer.invoke('workspace:'+name,...args)])),
 })

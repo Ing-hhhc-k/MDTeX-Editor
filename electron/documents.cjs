@@ -49,11 +49,17 @@ async function createDocuments({app,ipcMain,dialog,shell,getWindow,authorizedPat
     const dir=sourceBase(data),image=await assets.readImage(data.src,dir)
     return 'data:image/'+(image.extension==='jpg'?'jpeg':image.extension)+';base64,'+image.bytes.toString('base64')
   })
+  handle('image:location',data=>{
+    const base=sourceBase(data)
+    if(/^data:/i.test(data.src))return {kind:'embedded'}
+    if(assets.remoteImage(data.src))return {kind:'remote',address:data.src}
+    const address=data.path?assets.localImagePath(data.src,base):data.src
+    return {kind:'local',address}
+  })
   handle('file:open',async()=>{const result=await dialog.showOpenDialog(getWindow(),{properties:['openFile'],filters:[{name:'Markdown 文档',extensions:['md']}]});if(result.canceled)return null;const file=result.filePaths[0];if(!/\.md$/i.test(file))throw new Error('只支持 Markdown 文档');await remember(file);return read(file)})
   handle('file:save',data=>lock(data.id,async()=>{
     if(typeof data.text!=='string')throw new Error('无效内容')
     const originalBase=sourceBase(data),original=data.path
-    const local=assets.imageNodes(data.text).some(n=>!assets.remoteImage(n.url))
     let target=original,bundle=false
     if(!original&&!data.saveAs)target=defaultPath(data)
     else if(data.saveAs) {
@@ -61,16 +67,12 @@ async function createDocuments({app,ipcMain,dialog,shell,getWindow,authorizedPat
       const result=await dialog.showSaveDialog(getWindow(),{title:'保存为文档文件夹（创建同名文件夹及 picture）',defaultPath:name,filters:[{name:'Markdown 文档文件夹',extensions:['md']}]})
       if(result.canceled)return null
       target=result.filePath;bundle=true
-    } else if(data.origin==='file'&&!managed(original)&&local) {
-      const choice=await dialog.showMessageBox(getWindow(),{type:'question',title:'保存文档和图片',message:'是否将文档和本地图片整理到同名文件夹？',detail:'原位置保存：Markdown 保持原位置，图片放入同级 picture 文件夹。整理为文件夹：复制文档及图片到同名文件夹，原文件保留。网络图片保持网址，不下载。',buttons:['原位置保存','整理为文件夹','取消'],defaultId:0,cancelId:2})
-      if(choice.response===2)return null
-      bundle=choice.response===1
     }
     if(!/\.md$/i.test(target))throw new Error('保存目标必须为 .md 后缀，其他文件不会修改')
     if(bundle)target=path.join(path.dirname(target),path.basename(target,path.extname(target)),path.basename(target))
     if(target===original&&typeof data.savedText==='string'&&(await fs.readFile(original,'utf8'))!==data.savedText){const choice=await dialog.showMessageBox(getWindow(),{type:'warning',title:'源文件已变化',message:'文档在其他程序中发生了修改，是否覆盖？',detail:'取消后可以另存为新文件，避免覆盖外部修改。',buttons:['取消','覆盖'],defaultId:0,cancelId:0});if(choice.response!==1)return null}
     if(target!==original){try{await fs.stat(target);const choice=await dialog.showMessageBox(getWindow(),{type:'warning',message:'目标文档已存在，是否覆盖？',buttons:['取消','覆盖'],defaultId:0,cancelId:0});if(choice.response!==1)return null}catch(e){if(e.code!=='ENOENT')throw e}}
-    const collected=await assets.collectAssets(data.text,originalBase)
+    const collected=await assets.collectAssets(data.text,originalBase,{embeddedOnly:!!original&&!data.saveAs})
     await assets.writeDocument(target,collected);await remember(target);savedDrafts.add(data.id)
     let workspaceRoot=data.workspaceRoot&&roots.has(data.workspaceRoot.path)?data.workspaceRoot:null
     if(bundle)workspaceRoot=await addRoot(path.dirname(target))

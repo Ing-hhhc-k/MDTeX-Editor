@@ -20,11 +20,14 @@ import {numberPrefix} from './numbering'
 import { symbols } from './formula-symbols'
 import { createParagraphLayout, selectionAlignment, selectedTextBlocks } from './paragraph-layout'
 import useActiveHeading from './useActiveHeading'
-import { Highlighter } from 'lucide-react'
+import { Code, Highlighter, SaveAll } from 'lucide-react'
+import useDocumentPosition from './useDocumentPosition'
 import { Highlight, highlightColors } from './Highlight'
 import { sourceToEditor, editorToSource, setEditorSelection, revealSource } from './cursor-mapping'
 
 const fresh = (markdown = '', name = '未命名文档.md', isDraft = false) => ({ id: crypto.randomUUID(), name, markdown, updated: Date.now(), numbered: false, origin:isDraft?'untitled':'session', isDraft:false, dirty:false })
+const welcomeId='mdtex-welcome-guide'
+const freshWelcome=()=>({id:welcomeId,name:'欢迎使用 MDTeX.md',origin:'guide',markdown:welcome,numbered:false,dirty:false})
 const isLocalDraft = doc => doc.origin==='data'||doc.origin==='untitled'
 function storeSession(data){
   if(window.desktop)window.desktop.saveSession(data)
@@ -36,10 +39,10 @@ function loadDrafts() {
     if(native.session?.docs?.length){
       const state=native.session
       if(state.docs.some(d=>d.id===state.active))return state
-      const welcomeDoc=fresh(welcome,'欢迎使用 MDTeX.md')
+      const welcomeDoc=freshWelcome()
       return {...state,docs:[...state.docs,welcomeDoc],active:welcomeDoc.id,openIds:[...(state.openIds||[]),welcomeDoc.id]}
     }
-    const welcomeDoc=fresh(welcome,'欢迎使用 MDTeX.md');return {docs:[welcomeDoc],active:welcomeDoc.id,openIds:[welcomeDoc.id]}
+    const welcomeDoc=freshWelcome();return {docs:[welcomeDoc],active:welcomeDoc.id,openIds:[welcomeDoc.id]}
 
   }
   try {
@@ -50,7 +53,7 @@ function loadDrafts() {
     }
     if(data?.docs?.length)return data
   } catch {}
-  const doc = fresh(welcome, '欢迎使用 MDTeX.md'); return { docs: [doc], active: doc.id }
+  const doc = freshWelcome(); return { docs: [doc], active: doc.id }
 }
 const initial = loadDrafts()
 const templates = {
@@ -127,7 +130,8 @@ export default function App() {
   })
   const sourceRef = useRef(), fileRef = useRef(), richRef = useRef(), savedSelection = useRef(null), current = useRef({}), timer = useRef()
   const lastPane=useRef('rich'), pendingView=useRef(null), formulaReturn=useRef(null), pendingFormulaReturn=useRef(null)
-  const formulaSource=useRef(null), pendingFormulaSourceCaret=useRef(null)
+  const formulaSource=useRef(null), pendingSourceCaret=useRef(null)
+  const switchRequest=useRef(0)
   const notify = message => { setToast(message); clearTimeout(timer.current); timer.current = setTimeout(() => setToast(''), 3500) }
   window.mdtexImageContext={id:doc.id,path:doc.path}
   const editor = useEditor({
@@ -138,11 +142,12 @@ export default function App() {
     onSelectionUpdate: () => setRevision(n => n + 1),
   })
   current.current = { doc,docs, markdown, mode, editor, modal, view, busy,openIds,active }
+  const documentPosition=useDocumentPosition({active,editor,richRef,sourceRef,lastPane})
   const {position:activeHeading,selectHeading}=useActiveHeading({editor,richRef,sourceRef,mode,markdown,revision,active,zoom:view.zoom})
   useLayoutEffect(()=>{
-    const pending=pendingFormulaSourceCaret.current,input=sourceRef.current
+    const pending=pendingSourceCaret.current,input=sourceRef.current
     if(modal||!pending||!input||input.value!==pending.text)return
-    pendingFormulaSourceCaret.current=null
+    pendingSourceCaret.current=null
     if(doc.id===pending.id)revealSource(input,pending.caret)
   },[markdown,modal,active])
   useLayoutEffect(()=>{
@@ -234,6 +239,7 @@ export default function App() {
       if (e.key === 'Escape') { setContext(null); setSlash(null); setNumberMenu(null); setTableMenu(null); setHighlightMenu(null); setFocus(false) }
       if (current.current.modal) return
       if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); saveFile(e.shiftKey) }
+      else if (mod && !e.altKey && !e.shiftKey && e.code==='KeyE') { e.preventDefault(); toggleInlineCode() }
       else if (mod && e.key.toLowerCase() === 'o') { e.preventDefault(); openFile() }
       else if (mod && e.altKey && e.code === 'KeyN') { e.preventDefault(); number(!e.shiftKey) }
       else if (mod && e.altKey && e.code === 'KeyH') { e.preventDefault(); contextNumber(e.shiftKey) }
@@ -282,8 +288,16 @@ export default function App() {
   }
   async function switchDoc(next,options={}){
     if(!next||current.current.busy&&!options.allowBusy)return
+    const request=++switchRequest.current
     if(!next.path||!window.desktop){activateDoc(next,options);return}
-    try{acceptDiskFile(await window.desktop.readFile({path:next.path}),true,false,options)}catch(error){activateDoc(next,options);setExternal(items=>({...items,[next.id]:{missing:true,error:error.message}}))}
+    try{
+      const file=await window.desktop.readFile({path:next.path})
+      if(request===switchRequest.current)acceptDiskFile(file,true,false,options)
+    }catch(error){
+      if(request!==switchRequest.current)return
+      activateDoc(next,options)
+      setExternal(items=>({...items,[next.id]:{missing:true,error:error.message}}))
+    }
   }
   async function refreshDiskFiles(){
     const s=current.current
@@ -349,12 +363,22 @@ export default function App() {
   }
   function activateDoc(next,{snapshot=true,allowBusy=false}={}) {
     if(current.current.busy&&!allowBusy)return
+    switchRequest.current++
+    const old=current.current,switching=old.doc.id!==next.id
+    if(switching){
+      documentPosition.remember(old.doc.id,old.mode)
+      pendingView.current=null
+      pendingFormulaReturn.current=null
+      pendingSourceCaret.current=null
+      setMode(documentPosition.modeFor(next.id)||old.mode)
+      setContext(null);setSlash(null);setTableHover(null)
+    }
     setOpenIds(ids=>ids.includes(next.id)?ids:[...ids,next.id])
     setWorkspaceRoot(next.workspaceRoot||null)
     setTab(previous=>next.workspaceRoot?'tree':previous==='tree'?'outline':previous)
     window.mdtexImageContext={id:next.id,path:next.path}
-    const old = current.current
-    if(snapshot&&old.doc.id!==next.id)setDocs(items => items.map(d => d.id === old.doc.id ? { ...d, markdown: old.markdown, numbered: old.editor.storage.headingNumbering.enabled } : d))
+    if(!switching&&old.markdown===next.markdown)return
+    if(snapshot&&switching)setDocs(items => items.map(d => d.id === old.doc.id ? { ...d, markdown: old.markdown, numbered: old.editor.storage.headingNumbering.enabled } : d))
     editor.storage.headingNumbering.enabled = !!next.numbered
     editor.commands.setContent(next.markdown, { contentType: 'markdown', emitUpdate: false })
     setActive(next.id); setMarkdown(next.markdown); setRevision(n => n + 1); setSlash(null)
@@ -363,6 +387,17 @@ export default function App() {
     if(current.current.busy)return
     const next=fresh('', '未命名文档.md', createDraft!==false)
     setDocs(items=>[...items,next]);activateDoc(next);setMode('edit');setTimeout(()=>editor.commands.focus(),50)
+  }
+  function openWelcome(){
+    const s=current.current
+    if(s.busy)return
+    const existing=s.docs.find(d=>d.id===welcomeId)
+    const guide=existing||freshWelcome()
+    if(!existing)setDocs(items=>[...items,guide])
+    activateDoc(guide)
+    if(!existing)setMode('edit')
+    setSidebar(true)
+    setTab('outline')
   }
   async function deleteLocalDraft(){
     if(!draftDelete||current.current.busy)return
@@ -392,7 +427,7 @@ export default function App() {
   }
   async function openFolder(){if(current.current.busy)return;if(!window.desktop)return notify('请使用桌面版');try{const root=await window.desktop.workspace.open();if(root){setWorkspaceRoot(root);setTab('tree')}}catch(e){notify(e.message)}}
   function importDoc(text, name, path,metadata={}) { const next = { ...fresh(text, name), path, savedMarkdown: text,dirty:false,loaded:true,origin:path?'file':'session',...metadata }; setDocs(items => [...items, next]); activateDoc(next); notify('文档已打开') }
-  function openWorkspaceDoc(file) { acceptDiskFile(file,true);setMode('edit') }
+  function openWorkspaceDoc(file) { acceptDiskFile(file,true) }
   function renameWorkspaceDoc(result) {
     setDocs(items=>items.map(d=>d.path===result.old?{...d,path:result.path,name:result.name}:d))
   }
@@ -459,6 +494,10 @@ export default function App() {
     } catch (e) { notify('打开失败：' + e.message) }
   }
   async function saveDocument(sourceDoc,saveAs=false){
+    if(sourceDoc.id===welcomeId){
+      restoreWelcome()
+      return false
+    }
     if(!window.desktop)return false
     const s=current.current,text=sourceDoc.id===s.doc.id?s.markdown:sourceDoc.markdown
     try{
@@ -466,18 +505,31 @@ export default function App() {
       if(!result)return false
       const updated={...sourceDoc,...result,markdown:result.text,savedMarkdown:result.text,dirty:false,loaded:true,externalMissing:false}
       current.current.docs=current.current.docs.map(d=>d.id===sourceDoc.id?updated:d);if(current.current.doc.id===sourceDoc.id){current.current.doc=updated;current.current.markdown=result.text};setDocs(items=>items.map(d=>d.id===sourceDoc.id?updated:d));ignoredExternal.current.delete(sourceDoc.id);setExternal(items=>{const next={...items};delete next[sourceDoc.id];return next})
-      if(current.current.doc.id===sourceDoc.id){window.mdtexImageContext={id:sourceDoc.id,path:result.path};editor.commands.setContent(result.text,{contentType:'markdown',emitUpdate:false});setMarkdown(result.text);setWorkspaceRoot(result.workspaceRoot||null);if(result.workspaceRoot)setTab('tree')}
+      if(current.current.doc.id===sourceDoc.id){window.mdtexImageContext={id:sourceDoc.id,path:result.path};if(result.text!==text)editor.commands.setContent(result.text,{contentType:'markdown',emitUpdate:false});setMarkdown(result.text);setWorkspaceRoot(result.workspaceRoot||null);if(result.workspaceRoot)setTab('tree')}
       await refreshLocalDocuments();setWorkspaceVersion(n=>n+1);notify(result.origin==='data'?'已手动保存到 MDTeX-data/documents':'文档和本地图片已保存')
       return true
     }catch(e){notify('保存失败：'+e.message);return false}
   }
   async function saveFile(saveAs=false){
     if(current.current.busy)return false
+    if(current.current.doc.id===welcomeId){restoreWelcome();return false}
     syncSource();setBusy(true)
     try{
       if(window.desktop)return await saveDocument(current.current.doc,saveAs)
       const s=current.current,url=URL.createObjectURL(new Blob([s.markdown],{type:'text/markdown;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download=s.doc.name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);setDocs(items=>items.map(d=>d.id===s.doc.id?{...d,savedMarkdown:s.markdown,dirty:false}:d));return true
     }finally{setBusy(false)}
+  }
+  function restoreWelcome(){
+    const guide=freshWelcome(),s=current.current
+    setDocs(items=>items.map(item=>item.id===welcomeId?guide:item))
+    if(s.doc.id===welcomeId){
+      pendingSourceCaret.current=null
+      s.editor.storage.headingNumbering.enabled=false
+      s.editor.chain().setMeta('addToHistory',false).setContent(welcome,{contentType:'markdown',emitUpdate:false}).run()
+      setMarkdown(welcome)
+      setRevision(n=>n+1)
+    }
+    setModal('guide-protected')
   }
   async function saveAllDocuments(){
     if(current.current.busy)return false
@@ -536,7 +588,7 @@ export default function App() {
         const before=sourceText.slice(sourceText.lastIndexOf('\n',from-1)+1,from),end=sourceText.indexOf('\n',to),after=sourceText.slice(to,end<0?undefined:end)
         const display=!before.trim()&&!after.trim()||selectedText.includes('\n'),latex=selectedText.trim(),replacement=display?`\n\n$$\n${latex}\n$$\n\n`:`$${latex}$`
         const next=sourceText.slice(0,from)+replacement+sourceText.slice(to)
-        pendingFormulaSourceCaret.current={id:s.doc.id,text:next,caret:from+replacement.length};editMarkdown(next)
+        pendingSourceCaret.current={id:s.doc.id,text:next,caret:from+replacement.length};editMarkdown(next)
       }else{
         let unsupported=false;editor.state.doc.nodesBetween(selection.from,selection.to,node=>{if(node.type.name==='codeBlock'||!node.isText&&node.isAtom)unsupported=true})
         if(unsupported)return notify('请选择正文文字；代码块、图片和已有公式不直接转换')
@@ -565,7 +617,7 @@ export default function App() {
       const start=snapshot.from,end=snapshot.to
       const text = formula.display ? `\n\n$$\n${formula.latex}\n$$\n\n` : `$${formula.latex}$`
       const next=snapshot.markdown.slice(0,start)+text+snapshot.markdown.slice(end)
-      pendingFormulaSourceCaret.current={id:snapshot.id,text:next,caret:start+text.length}
+      pendingSourceCaret.current={id:snapshot.id,text:next,caret:start+text.length}
       editMarkdown(next)
     } else {
       const chain = editor.chain().focus()
@@ -588,6 +640,36 @@ export default function App() {
     if (!editor||current.current.busy) return
     if (mode === 'read') changeMode('edit')
     syncSource(); command(editor.chain().focus()).run(); setMarkdown(editor.getMarkdown())
+  }
+  function openDocumentLink(event){
+    if(!event.ctrlKey&&!event.metaKey)return
+    const anchor=event.target.closest('a[href]')
+    if(!anchor||!/^https?:\/\//i.test(anchor.href))return
+    event.preventDefault()
+    event.stopPropagation()
+    if(window.desktop)window.desktop.openWebLink(anchor.href).catch(error=>notify('无法打开链接：'+error.message))
+    else window.open(anchor.href,'_blank','noopener,noreferrer')
+  }
+  function toggleInlineCode(){
+    const s=current.current,input=sourceRef.current,editor=s.editor
+    if(!editor||s.busy||s.mode==='read')return
+    if(input&&(s.mode==='source'||lastPane.current==='source')){
+      const {selectionStart:start,selectionEnd:end,value}=input
+      if(start===end){
+        const next=value.slice(0,start)+'``'+value.slice(end)
+        pendingSourceCaret.current={id:s.doc.id,text:next,caret:start+1}
+        editMarkdown(next)
+        return
+      }
+      const from=sourceToEditor(editor,value,start),to=sourceToEditor(editor,value,end)
+      syncSource()
+      setEditorSelection(editor,from,to)
+      if(!editor.commands.toggleCode())return
+      const markdown=editor.getMarkdown(),selection=editor.state.selection
+      const first=editorToSource(editor,markdown,selection.from),last=editorToSource(editor,markdown,selection.to,-1)
+      editMarkdown(markdown)
+      requestAnimationFrame(()=>{if(input===sourceRef.current){input.focus({preventScroll:true});input.setSelectionRange(first,last)}})
+    }else run(chain=>chain.toggleCode())
   }
   function alignParagraph(value) {
     const s=current.current
@@ -643,13 +725,13 @@ export default function App() {
   return <div className={`app ${focus ? 'focus-mode' : ''}`} aria-busy={busy} onPasteCapture={pasteImage} onClick={() => { setContext(null); setNumberMenu(null); setTableMenu(null); setHighlightMenu(null) }}>
     <header className="app-header"><div className="brand"><span className="brand-mark">M<span>⌁</span></span><strong>MDTeX</strong><span className="brand-caption">留白之间，自有思考</span></div><div className="header-actions"><select className="theme-select" aria-label="主题" value={theme} onChange={e=>setTheme(e.target.value)}><option value="system">跟随系统</option><option value="light">浅色主题</option><option value="dark">暗色主题</option></select><UpdateNotice prepareUpdate={prepareUpdate} releaseUpdate={()=>setBusy(false)}/><span className={`draft-status ${storageError ? 'error' : ''}`}><span/>{storageError ? '会话索引写入失败' : doc.dirty?'未保存修改':doc.path?(doc.origin==='data'?'data 本地文档':'本地文件'):'手动保存 · 未指定路径'}</span><button className="button quiet" disabled={busy} onClick={openFolder}><FolderOpen size={16}/>打开文件夹</button><button className="button quiet" disabled={busy} onClick={openFile}><FileText size={16}/>打开md文档</button><button className="button quiet" disabled={busy} onClick={exportZip}><Download size={16}/>打包 ZIP</button><button className="button primary" disabled={busy} onClick={() => saveFile()}><Save size={15}/>保存<span className="shortcut">Ctrl S</span></button></div></header>
     <div className="workspace">
-      {sidebar && <aside className="sidebar"><div className="workspace-label">我的写作空间 <button className="icon-button" onClick={newDoc} title="新建文档" aria-label="新建文档"><Plus size={17}/></button></div><button className="current-document" onClick={() => setTab('files')}><span className="doc-icon"><FileText size={20}/></span><span><strong>{doc.name.replace(/\.md$/,'')}</strong><small>Markdown 文档</small></span><MoreHorizontal size={16}/></button><div className="sidebar-tabs"><button className={tab==='outline'?'selected':''} onClick={() => setTab('outline')}>文档大纲</button><button className={tab==='files'?'selected':''} onClick={() => setTab('files')}>本地文档 <span>{docs.filter(isLocalDraft).length}</span></button>{workspaceRoot&&<button className={tab==='tree'?'selected':''} onClick={()=>setTab('tree')}>文件树</button>}</div>{tab==='tree'&&workspaceRoot?<WorkspacePanel root={workspaceRoot} refreshKey={workspaceVersion} onOpen={openWorkspaceDoc} onRename={renameWorkspaceDoc} onDelete={detachWorkspaceDoc} notify={notify}/>:tab==='outline' ? <nav className="outline">{headings.length ? headings.map((h,i) => <button key={i} data-outline-pos={h.pos} aria-current={activeHeading===h.pos?'location':undefined} className={activeHeading===h.pos?'outline-active':''} style={{paddingLeft:14 + (h.level-1)*13}} title={h.title} onClick={()=>navigateOutline(i)}><span className="outline-dot"/>{h.title}</button>) : <p className="muted">添加标题后，大纲会出现在这里。</p>}</nav> : <div className="draft-list">{docs.filter(isLocalDraft).map(d => <div key={d.id} className={d.id===active?"draft-row selected":"draft-row"}><button className="draft-open" title={d.path||d.name} onClick={() => switchDoc(d)}><FileText size={15}/><span>{d.name.replace(/\.md$/i,"")}</span>{d.id===active && <span className="active-dot"/>}</button><button className="draft-remove" aria-label={"删除本地文档 "+d.name} title="删除本地文档及其图片" onClick={()=>setDraftDelete(d)}><Trash2 size={14}/></button></div>)}<button className="new-draft" onClick={newDoc}><Plus size={15}/>新建空白文档</button></div>}<div className="sidebar-footer"><span className="local-dot"/>本地优先 · 无需联网<button onClick={() => setModal('shortcuts')}><Keyboard size={16}/>快捷键指南</button></div></aside>}
+      {sidebar && <aside className="sidebar"><div className="workspace-label">我的写作空间 <button className="icon-button" onClick={newDoc} title="新建文档" aria-label="新建文档"><Plus size={17}/></button></div><button className="current-document" onClick={() => setTab('files')}><span className="doc-icon"><FileText size={20}/></span><span><strong>{doc.name.replace(/\.md$/,'')}</strong><small>Markdown 文档</small></span><MoreHorizontal size={16}/></button><div className="sidebar-tabs"><button className={tab==='outline'?'selected':''} onClick={() => setTab('outline')}>文档大纲</button><button className={tab==='files'?'selected':''} onClick={() => setTab('files')}>本地文档 <span>{docs.filter(isLocalDraft).length}</span></button>{workspaceRoot&&<button className={tab==='tree'?'selected':''} onClick={()=>setTab('tree')}>文件树</button>}</div>{tab==='tree'&&workspaceRoot?<WorkspacePanel root={workspaceRoot} refreshKey={workspaceVersion} onOpen={openWorkspaceDoc} onRename={renameWorkspaceDoc} onDelete={detachWorkspaceDoc} notify={notify}/>:tab==='outline' ? <nav className="outline">{headings.length ? headings.map((h,i) => <button key={i} data-outline-pos={h.pos} aria-current={activeHeading===h.pos?'location':undefined} className={activeHeading===h.pos?'outline-active':''} style={{paddingLeft:14 + (h.level-1)*13}} title={h.title} onClick={()=>navigateOutline(i)}><span className="outline-dot"/>{h.title}</button>) : <p className="muted">添加标题后，大纲会出现在这里。</p>}</nav> : <div className="draft-list">{docs.filter(isLocalDraft).map(d => <div key={d.id} className={d.id===active?"draft-row selected":"draft-row"}><button className="draft-open" title={d.path||d.name} onClick={() => switchDoc(d)}><FileText size={15}/><span>{d.name.replace(/\.md$/i,"")}</span>{d.id===active && <span className="active-dot"/>}</button><button className="draft-remove" aria-label={"删除本地文档 "+d.name} title="删除本地文档及其图片" onClick={()=>setDraftDelete(d)}><Trash2 size={14}/></button></div>)}<button className="new-draft" onClick={newDoc}><Plus size={15}/>新建空白文档</button></div>}<div className="sidebar-footer"><span className="local-dot"/>本地优先 · 无需联网<button onClick={() => setModal('shortcuts')}><Keyboard size={16}/>快捷键指南</button><button disabled={busy} onClick={openWelcome}><BookOpen size={16}/>欢迎使用 MDTeX</button></div></aside>}
       <main className="main"><div className="document-tabs" role="tablist" aria-label="打开的文档">{openIds.map(id=>docs.find(d=>d.id===id)).filter(Boolean).map(d=><div key={d.id} className={d.id===active?"document-tab selected":"document-tab"}><button disabled={busy} role="tab" aria-selected={d.id===active} title={d.path||"未保存文档"} onClick={()=>switchDoc(d)}><FileText size={14}/><span>{d.name}<small>{d.workspaceRoot?.name||"本地文档"}</small></span>{d.dirty&&<i/>}</button><button disabled={busy} aria-label={"关闭标签 "+d.name} title="关闭标签，未保存时询问" onClick={()=>closeTab(d.id)}><X size={12}/></button></div>)}</div><div className="document-bar"><div className="breadcrumb"><button className="icon-button" onClick={() => setSidebar(!sidebar)} title="切换侧栏" aria-label="切换侧栏">{sidebar ? <PanelLeftClose size={17}/> : <PanelLeftOpen size={17}/>}</button><span>文档</span><ChevronRight size={13}/><span className="breadcrumb-name">{doc.name}</span>{doc.dirty && <span title="尚未保存到文件" className="unsaved-dot"/>}</div><div className="view-switch">{[['edit',PenLine,'编辑'],['read',BookOpen,'阅读'],['source',Code2,'源码'],['split',Columns2,'分屏']].map(([value,Icon,label]) => <button key={value} className={mode===value?'selected':''} onMouseDown={e=>e.preventDefault()} onClick={() => changeMode(value)}><Icon size={14}/>{label}</button>)}</div><button className="icon-button focus-button" onClick={() => setFocus(!focus)} title="专注写作 · Esc 退出" aria-label="专注写作"><Maximize2 size={16}/></button></div>
-      <div className={`format-bar ${!editable ? 'reading-toolbar' : ''}`}><div className="format-group"><select aria-label="段落格式" disabled={formatsDisabled} value={editor?.isActive('heading') ? editor.getAttributes('heading').level : 'p'} onChange={e => run(c => e.target.value==='p' ? c.setParagraph() : c.setHeading({level:Number(e.target.value)}))}><option value="p">正文</option>{[1,2,3,4,5,6].map(n => <option key={n} value={n}>标题 {n}</option>)}</select></div><div className="format-group"><Tool icon={Bold} label="加粗 Ctrl+B" active={editor?.isActive('bold')} disabled={formatsDisabled} onClick={() => run(c=>c.toggleBold())}/><Tool icon={Italic} label="斜体 Ctrl+I" active={editor?.isActive('italic')} disabled={formatsDisabled} onClick={() => run(c=>c.toggleItalic())}/><Tool icon={Strikethrough} label="删除线" disabled={formatsDisabled} onClick={() => run(c=>c.toggleStrike())}/><Tool icon={Highlighter} label="文字高亮" active={editor?.isActive('highlight')} disabled={!editable} onClick={e=>{e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();setHighlightMenu(highlightMenu?null:{x:Math.min(r.left,window.innerWidth-240),y:r.bottom+8})}}/><Tool icon={Link} label="插入链接" disabled={formatsDisabled} onClick={() => { savedSelection.current=editor.state.selection; setSearch(editor.getAttributes('link').href||''); setModal('link') }}/></div><div className="format-group"><Tool icon={List} label="无序列表" disabled={formatsDisabled} active={editor?.isActive('bulletList')} onClick={() => run(c=>c.toggleBulletList())}/><Tool icon={ListOrdered} label="自动编号" disabled={formatsDisabled} active={editor?.isActive("heading")?numberPrefix.test(editor.state.selection.$from.parent.textContent):editor?.isActive("orderedList")} onClick={()=>contextNumber()}/><Tool icon={ListChecks} label="任务列表" disabled={formatsDisabled} onClick={() => run(c=>c.toggleTaskList())}/><Tool icon={Quote} label="引用" disabled={formatsDisabled} onClick={() => run(c=>c.toggleBlockquote())}/><Tool icon={Code2} label="代码块" disabled={formatsDisabled} onClick={() => run(c=>c.toggleCodeBlock())}/></div><div className="format-group alignment-tools">{[["left",AlignLeft,"段落靠左"],["center",AlignCenter,"段落居中"],["right",AlignRight,"段落靠右"]].map(([align,Icon,label])=><Tool key={align} icon={Icon} label={label} active={!(mode==="split"&&lastPane.current==="source")&&selectionAlignment(editor)===align} disabled={formatsDisabled||!editor||(!(mode==="split"&&lastPane.current==="source")&&!selectedTextBlocks(editor.state).length)} onClick={()=>alignParagraph(align)}/>)}</div><div className="format-group insert-tools"><Tool icon={Table2} label="插入表格" disabled={!editable} onClick={openTableMenu}>表格</Tool><Tool icon={FileText} label="插入图片" disabled={!editable} onClick={()=>{syncSource();imageRef.current.click()}}>图片</Tool><Tool icon={Sigma} label="插入公式 Ctrl+Shift+M" disabled={!editable} onClick={openFormula}>公式</Tool><Tool icon={Hash} label="标题编号选项" active={doc.numbered} disabled={!editable} onClick={e => { e.stopPropagation(); const r=e.currentTarget.getBoundingClientRect(); setNumberMenu(numberMenu ? null : {x:Math.min(r.left,window.innerWidth-315),y:r.bottom+8}) }}>全文编号<ChevronDown size={11}/></Tool></div><div className="format-group history-tools"><Tool icon={Undo2} label="撤销 Ctrl+Z" disabled={formatsDisabled || !editor?.can().undo()} onClick={() => run(c=>c.undo())}/><Tool icon={Redo2} label="重做 Ctrl+Shift+Z" disabled={formatsDisabled || !editor?.can().redo()} onClick={() => run(c=>c.redo())}/></div><span className="toolbar-hint">{mode==='read' ? '只读预览' : '输入 / 快速插入'}</span></div>
+      <div className={`format-bar ${!editable ? 'reading-toolbar' : ''}`}><div className="format-group"><Tool icon={Save} label="保存 Ctrl+S" disabled={busy} onClick={()=>saveFile()}/><Tool icon={SaveAll} label="另存为 Ctrl+Shift+S" disabled={busy} onClick={()=>saveFile(true)}/></div><div className="format-group"><select aria-label="段落格式" disabled={formatsDisabled} value={editor?.isActive('heading') ? editor.getAttributes('heading').level : 'p'} onChange={e => run(c => e.target.value==='p' ? c.setParagraph() : c.setHeading({level:Number(e.target.value)}))}><option value="p">正文</option>{[1,2,3,4,5,6].map(n => <option key={n} value={n}>标题 {n}</option>)}</select></div><div className="format-group"><Tool icon={Bold} label="加粗 Ctrl+B" active={editor?.isActive('bold')} disabled={formatsDisabled} onClick={() => run(c=>c.toggleBold())}/><Tool icon={Italic} label="斜体 Ctrl+I" active={editor?.isActive('italic')} disabled={formatsDisabled} onClick={() => run(c=>c.toggleItalic())}/><Tool icon={Strikethrough} label="删除线" disabled={formatsDisabled} onClick={() => run(c=>c.toggleStrike())}/><Tool icon={Highlighter} label="文字高亮" active={editor?.isActive('highlight')} disabled={!editable} onClick={e=>{e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();setHighlightMenu(highlightMenu?null:{x:Math.min(r.left,window.innerWidth-240),y:r.bottom+8})}}/><Tool icon={Link} label="插入链接" disabled={formatsDisabled} onClick={() => { savedSelection.current=editor.state.selection; setSearch(editor.getAttributes('link').href||''); setModal('link') }}/></div><div className="format-group"><Tool icon={List} label="无序列表" disabled={formatsDisabled} active={editor?.isActive('bulletList')} onClick={() => run(c=>c.toggleBulletList())}/><Tool icon={ListOrdered} label="自动编号" disabled={formatsDisabled} active={editor?.isActive("heading")?numberPrefix.test(editor.state.selection.$from.parent.textContent):editor?.isActive("orderedList")} onClick={()=>contextNumber()}/><Tool icon={ListChecks} label="任务列表" disabled={formatsDisabled} onClick={() => run(c=>c.toggleTaskList())}/><Tool icon={Quote} label="引用" disabled={formatsDisabled} onClick={() => run(c=>c.toggleBlockquote())}/><Tool icon={Code} label="行内代码 Ctrl+E" active={editor?.isActive('code')} disabled={!editable} onClick={toggleInlineCode}/><Tool icon={Code2} label="代码块" disabled={formatsDisabled} onClick={() => run(c=>c.toggleCodeBlock())}/></div><div className="format-group alignment-tools">{[["left",AlignLeft,"段落靠左"],["center",AlignCenter,"段落居中"],["right",AlignRight,"段落靠右"]].map(([align,Icon,label])=><Tool key={align} icon={Icon} label={label} active={!(mode==="split"&&lastPane.current==="source")&&selectionAlignment(editor)===align} disabled={formatsDisabled||!editor||(!(mode==="split"&&lastPane.current==="source")&&!selectedTextBlocks(editor.state).length)} onClick={()=>alignParagraph(align)}/>)}</div><div className="format-group insert-tools"><Tool icon={Table2} label="插入表格" disabled={!editable} onClick={openTableMenu}>表格</Tool><Tool icon={FileText} label="插入图片" disabled={!editable} onClick={()=>{syncSource();imageRef.current.click()}}>图片</Tool><Tool icon={Sigma} label="插入公式 Ctrl+Shift+M" disabled={!editable} onClick={openFormula}>公式</Tool><Tool icon={Hash} label="标题编号选项" active={doc.numbered} disabled={!editable} onClick={e => { e.stopPropagation(); const r=e.currentTarget.getBoundingClientRect(); setNumberMenu(numberMenu ? null : {x:Math.min(r.left,window.innerWidth-315),y:r.bottom+8}) }}>全文编号<ChevronDown size={11}/></Tool></div><div className="format-group history-tools"><Tool icon={Undo2} label="撤销 Ctrl+Z" disabled={formatsDisabled || !editor?.can().undo()} onClick={() => run(c=>c.undo())}/><Tool icon={Redo2} label="重做 Ctrl+Shift+Z" disabled={formatsDisabled || !editor?.can().redo()} onClick={() => run(c=>c.redo())}/></div><span className="toolbar-hint">{mode==='read' ? '只读预览' : '输入 / 快速插入'}</span></div>
       {external[doc.id]&&<div className="external-change" role="status"><span>{external[doc.id].missing?'源文件不可用，当前编辑仍保留，可另存为副本。':'文件已在其他程序中更新；当前有未保存修改，请选择处理方式。'}</span>{!external[doc.id].missing&&<button disabled={busy} onClick={reloadExternal}>载入磁盘版本</button>}<button disabled={busy} onClick={keepExternalEdits}>保留当前编辑</button><button disabled={busy} onClick={()=>saveFile(true)}>另存为副本</button></div>}
       <div className={`document-area mode-${mode}`}>
         {['source','split'].includes(mode) && <section className="source-pane"><div className="pane-label"><Code2 size={13}/> MARKDOWN<span>UTF-8</span></div><textarea disabled={busy} ref={sourceRef} style={{fontSize:15*view.zoom/100}} aria-label="Markdown 源码" onFocus={()=>{lastPane.current="source";setRevision(n=>n+1)}} value={markdown} spellCheck={false} onChange={e => editMarkdown(e.target.value)} onKeyDown={e => {if(e.key==='Tab'){e.preventDefault();const start=e.currentTarget.selectionStart,end=e.currentTarget.selectionEnd;editMarkdown(markdown.slice(0,start)+'  '+markdown.slice(end));requestAnimationFrame(()=>{sourceRef.current.selectionStart=sourceRef.current.selectionEnd=start+2})}}}/></section>}
-        <section className={`render-pane ${sourceOnly ? 'hidden' : ''}`} ref={richRef} onMouseMove={hover} onMouseLeave={e => {if(!e.relatedTarget?.closest?.('.table-edge'))setTableHover(null)}} onContextMenu={e => { const cell=e.target.closest('td,th'); if(cell && editable){e.preventDefault();selectCell(cell);setContext({x:Math.min(e.clientX,window.innerWidth-220),y:Math.min(e.clientY,window.innerHeight-360)})} }}>
+        <section className={`render-pane ${sourceOnly ? 'hidden' : ''}`} ref={richRef} onClickCapture={openDocumentLink} onMouseMove={hover} onMouseLeave={e => {if(!e.relatedTarget?.closest?.('.table-edge'))setTableHover(null)}} onContextMenu={e => { const cell=e.target.closest('td,th'); if(cell && editable){e.preventDefault();selectCell(cell);setContext({x:Math.min(e.clientX,window.innerWidth-220),y:Math.min(e.clientY,window.innerHeight-360)})} }}>
           {mode==='split' && <div className="pane-label"><PenLine size={13}/> 实时预览<span>可直接编辑</span></div>}<div className="paper" style={{zoom:view.zoom/100,maxWidth:view.width==="wide"?"none":view.width==="compact"?850:1100}}><div className="paper-meta"><span>MARKDOWN DOCUMENT</span><span>{mode==='read' ? '阅读模式' : '让文字有序，让灵感自由'}</span></div><EditorContent editor={editor} onFocusCapture={()=>{lastPane.current="rich"}} onKeyUp={e => {if(e.key==='/'){const s=editor.state.selection; if(s.$from.parent.textContent==='/'){const r=editor.view.coordsAtPos(s.from);setSlash({pos:s.from-1,x:Math.min(r.left,window.innerWidth-280),y:Math.min(r.bottom+8,window.innerHeight-330)})}}else if(e.key==='Escape')setSlash(null)}}/><div className="paper-end"><span/>写到这里，也是一种进步<span/></div></div>
         </section>
       </div><footer className="status-bar"><div><span className="status-dot"/>{mode==='read'?'阅读模式':mode==='source'?'源码编辑':mode==='split'?'双向编辑':'所见即所得'}<span className="status-divider"/>{headings.length} 个标题{doc.numbered && <span className="numbering-status">自动编号已启用</span>}</div><div>{count.toLocaleString()} 字符<span className="status-divider"/>约 {Math.max(1,Math.ceil(count/500))} 分钟阅读<span className="status-divider"/>Markdown <span className="encoding">UTF-8</span><div className="view-controls"><select aria-label="页面宽度" value={view.width} onChange={e=>setView(v=>({...v,width:e.target.value}))}><option value="compact">紧凑页宽</option><option value="standard">舒适页宽</option><option value="wide">铺满窗口</option></select><button aria-label="缩小页面" title="缩小 Ctrl+−" disabled={view.zoom<=70} onClick={()=>setView(v=>normalizeView({...v,zoom:v.zoom-10}))}><Minus size={13}/></button><button className="zoom-reset" aria-label="重置缩放" title="重置到 100% · Ctrl+0" onClick={()=>setView(v=>({...v,zoom:100}))}>{view.zoom}%</button><button aria-label="放大页面" title="放大 Ctrl++" disabled={view.zoom>=180} onClick={()=>setView(v=>normalizeView({...v,zoom:v.zoom+10}))}><Plus size={13}/></button></div></div></footer></main>
@@ -661,8 +743,12 @@ export default function App() {
     {modal==='formula' && <Modal title={formula.pos != null?'编辑公式':'插入公式'} subtitle="行内公式跟随正文排版，独立公式单独成行。" close={cancelFormula} wide className="formula-modal"><fieldset className="formula-mode-picker"><legend>插入方式</legend>{[[false,"行内公式","嵌入正文，与文字同行"],[true,"独立公式","单独一行，默认居中"]].map(([display,label,hint])=><label key={label} className={formula.display===display?"selected":""}><input type="radio" name="formula-mode" aria-label={label} checked={formula.display===display} onChange={()=>setFormula(old=>({...old,display}))}/><span><strong>{label}</strong><small>{hint}</small></span></label>)}</fieldset><div className="formula-content"><div className="formula-tabs">{Object.keys({...templates,...symbols}).map(cat=><button key={cat} className={cat===category?'selected':''} onMouseDown={e=>e.preventDefault()} onClick={()=>setCategory(cat)}>{cat}</button>)}</div><div className="formula-templates">{(symbols[category]||templates[category]).map(([name,latex])=><button title={name} aria-label={name} key={name} onMouseDown={e=>e.preventDefault()} onClick={()=>chooseSymbol(latex,!symbols[category])}><span dangerouslySetInnerHTML={{__html:mathHTML(latex)}}/><small>{name}</small></button>)}</div><div className="formula-input-label"><label htmlFor="latex">LaTeX 源码</label><span>模板优先插入光标处或替换选中文字；未定位光标时更新整式</span></div><textarea ref={latexRef} id="latex" className="latex-input" value={formula.latex} onFocus={rememberLatexSelection} onSelect={rememberLatexSelection} onChange={e=>{rememberLatexSelection(e);setFormula(old=>({...old,latex:e.target.value}))}} spellCheck={false}/><div className="formula-preview"><small>{formula.display?"独立公式预览 · "+({left:"靠左",center:"居中",right:"靠右"}[formula.textAlign||"center"]):"行内公式预览 · 跟随段落对齐"}</small><div className="formula-preview-math" style={{textAlign:formula.display?(formula.textAlign||"center"):"left"}}>{!formula.display&&<span className="formula-preview-context">正文示例 </span>}<span dangerouslySetInnerHTML={{__html:mathHTML(formula.latex,formula.display)}}/>{!formula.display&&<span className="formula-preview-context"> 继续正文</span>}</div></div></div><footer className="modal-footer"><span className="formula-mode-summary">{formula.display?"将单独成行，可用段落对齐工具调整":"将插入正文，不改变段落对齐"}</span><button className="button quiet" onClick={cancelFormula}>取消</button><button className="button primary" disabled={!formula.latex.trim()} onClick={insertFormula}>{formula.pos!=null?'更新公式':'插入公式'}<ChevronRight size={15}/></button></footer></Modal>}
     {highlightMenu&&<div className="highlight-popover" role="dialog" aria-label="文字高亮颜色" style={{left:highlightMenu.x,top:highlightMenu.y}} onClick={e=>e.stopPropagation()} onMouseDown={e=>e.preventDefault()}><strong>文字高亮</strong><div className="highlight-swatches">{[...highlightColors,{id:'none',name:'无色'}].map(color=><button key={color.id} aria-label={color.name+'高亮'} onClick={()=>applyHighlight(color.id)}><i className={color.id==='none'?'no-highlight':''} style={color.id==='none'?undefined:{background:`var(--highlight-${color.id})`}}/>{color.name}</button>)}</div></div>}
     {tableMenu && <div className="table-popover" role="dialog" aria-label="选择表格尺寸" style={{left:tableMenu.x,top:tableMenu.y}} onClick={e=>e.stopPropagation()} onMouseDown={e=>e.preventDefault()}><strong>插入表格 · {grid.rows} 行 × {grid.cols} 列</strong><div className="table-picker">{Array.from({length:8},(_,r)=><div key={r}>{Array.from({length:8},(_,c)=><button key={c} aria-label={(r+1)+" 行 "+(c+1)+" 列"} className={r<grid.rows&&c<grid.cols?"picked":""} onFocus={()=>setGrid({rows:r+1,cols:c+1})} onMouseEnter={()=>setGrid({rows:r+1,cols:c+1})} onClick={()=>insertTable({rows:r+1,cols:c+1})}/>)}</div>)}</div><label className="table-header-option"><input type="checkbox" checked={tableHeader} onChange={e=>setTableHeader(e.target.checked)}/>首行设为标题行</label><small>移动选择尺寸，点击直接插入。右键可切换标题行。</small></div>}
+    {modal==='guide-protected'&&<Modal title="欢迎教程无法更改" subtitle="这是随软件提供的内置教程。" close={()=>setModal(null)}>
+      <p>教程已恢复到原始版本。要保留自己的内容，请点击左侧的「＋」新建文档。</p>
+      <footer className="modal-footer"><button className="button primary" onClick={()=>setModal(null)}>知道了</button></footer>
+    </Modal>}
     {modal==='link' && <Modal title="插入链接" subtitle="输入网页地址，应用到选中的文字。" close={()=>setModal(null)}><input className="link-input" aria-label="链接地址" value={search} placeholder="https://example.com" onChange={e=>setSearch(e.target.value)}/><footer className="modal-footer"><button className="button quiet" onClick={()=>{run(c=>c.unsetLink());setModal(null)}}>移除链接</button><button className="button primary" disabled={!/^(https?:\/\/|mailto:)/i.test(search)} onClick={()=>{const s=savedSelection.current;editor.chain().focus().setTextSelection({from:s.from,to:s.to}).extendMarkRange('link').setLink({href:search}).run();setModal(null)}}>应用链接</button></footer></Modal>}
-    {modal==='shortcuts' && <Modal title="写作快捷键" subtitle="让常用操作，离你再近一步。" close={()=>setModal(null)}><div className="shortcuts-list">{[['打开文档','Ctrl + O'],['保存文件','Ctrl + S'],['另存为','Ctrl + Shift + S'],['源码 / 编辑切换','Ctrl + /'],['阅读 / 编辑切换','Ctrl + Shift + P'],['插入公式','Ctrl + Shift + M'],['启用 / 重排标题编号','Ctrl + Alt + N'],['移除全文标题编号','Ctrl + Alt + Shift + N'],['自动编号（正文 / 标题）','Ctrl + Shift + 7 / Ctrl + Alt + H'],['移除当前编号','Ctrl + Alt + Shift + H'],['放大 / 缩小页面','Ctrl + 加号 / 减号'],['恢复 100% 缩放','Ctrl + 0'],['撤销 / 重做','Ctrl + Z / Ctrl + Shift + Z'],['快捷插入','空段落输入 /']].map(([a,b])=><div key={a}><span>{a}</span><kbd>{b}</kbd></div>)}</div></Modal>}
+    {modal==='shortcuts' && <Modal title="写作快捷键" subtitle="让常用操作，离你再近一步。" close={()=>setModal(null)}><div className="shortcuts-list">{[['打开文档','Ctrl + O'],['保存文件','Ctrl + S'],['另存为','Ctrl + Shift + S'],['打开网页链接','Ctrl + 点击'],['行内代码','Ctrl + E'],['源码 / 编辑切换','Ctrl + /'],['阅读 / 编辑切换','Ctrl + Shift + P'],['插入公式','Ctrl + Shift + M'],['启用 / 重排标题编号','Ctrl + Alt + N'],['移除全文标题编号','Ctrl + Alt + Shift + N'],['自动编号（正文 / 标题）','Ctrl + Shift + 7 / Ctrl + Alt + H'],['移除当前编号','Ctrl + Alt + Shift + H'],['放大 / 缩小页面','Ctrl + 加号 / 减号'],['恢复 100% 缩放','Ctrl + 0'],['撤销 / 重做','Ctrl + Z / Ctrl + Shift + Z'],['快捷插入','空段落输入 /']].map(([a,b])=><div key={a}><span>{a}</span><kbd>{b}</kbd></div>)}</div></Modal>}
     {draftDelete&&<Modal title="删除本地文档" subtitle={draftDelete.name} close={()=>{if(!current.current.busy)setDraftDelete(null)}}><p>{draftDelete.path?"将这份 data 本地文档及其 picture 图片移入回收站？未保存的修改会保留在标签中。":"删除这份尚未保存的文档？当前未保存内容将被丢弃。"}</p><footer className="modal-footer"><button disabled={busy} className="button quiet" onClick={()=>setDraftDelete(null)}>取消</button><button disabled={busy} className="button primary" onClick={deleteLocalDraft}>删除文档</button></footer></Modal>}
     {toast && <div className="toast" role="status"><Check size={16}/>{toast}</div>}
     <input type="file" ref={imageRef} hidden accept="image/png,image/jpeg,image/gif,image/webp,image/bmp" onChange={e=>{const file=e.target.files?.[0];if(file)insertImageFile(file);e.target.value=""}}/>

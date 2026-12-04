@@ -25,6 +25,12 @@ app.whenReady().then(async () => {
     clipboard.writeText(text)
     return true
   })
+  ipcMain.handle('app:open-web-link',async(event,href)=>{
+    if(event.sender!==win.webContents||typeof href!=='string')throw new Error('无效链接或来源')
+    const url=new URL(href)
+    if(!['http:','https:'].includes(url.protocol))throw new Error('仅支持 HTTP 和 HTTPS 网页链接')
+    await shell.openExternal(url.href)
+  })
   ipcMain.handle('app:ready',async event=>{
     if(event.sender!==win.webContents)throw Error('无效来源')
     const token=process.argv.find(a=>a.startsWith('--mdtex-update-token='))?.split('=')[1]

@@ -86,23 +86,33 @@ test('manual saves create default documents and picture only when requested; Sav
  assert.equal(moved.path,path.join(s.root,'note','note.md'));assert.equal(await fs.readFile(result.path,'utf8'),result.text)
 })
 
-test('external local images are copied, standalone documents can save in place or copy into a bundle',async()=>{
- const s=await service(),file=path.join(s.root,'existing.md'),external=path.join(s.root,'external.png'),id='existing-00001'
- await fs.writeFile(external,png);await fs.writeFile(file,'# 原文\n\n![old](external.png)\n')
- s.setOpen([file]);await s.call('file:open');s.setChoice(0)
- const result=await s.call('file:save',{id,path:file,name:'existing.md',text:'# 修改\n\n![local]('+pathToFileURL(external).href+')\n',origin:'file'})
- assert.equal(result.path,file);assert.equal(result.workspaceRoot,null);assert.match(result.text,/picture\//);assert.deepEqual(await fs.readFile(external),png)
- const previous=await fs.readFile(file,'utf8');s.setChoice(1)
- const bundle=await s.call('file:save',{id,path:file,name:'existing.md',text:result.text+'\n第二次修改',origin:'file'})
- assert.equal(bundle.path,path.join(s.root,'existing','existing.md'));assert.equal(await fs.readFile(file,'utf8'),previous)
- assert.match(bundle.text,/第二次修改/);assert.deepEqual(await fs.readFile(external),png)
+test('ordinary save preserves existing image locations while Save As bundles them',async()=>{
+ const s=await service(),file=path.join(s.root,'existing.md'),dir=path.join(s.root,'已有素材'),external=path.join(dir,'a space.png'),id='existing-00001'
+ await fs.mkdir(dir);await fs.writeFile(external,png)
+ const original=`# 原文\n\n![old](<已有素材/a space.png>)\n\n![absolute](${pathToFileURL(external).href})\n\n![online](https://example.com/image.png)\n`
+ await fs.writeFile(file,original);s.setOpen([file]);await s.call('file:open');s.setChoice(2)
+ const text=original.replace('原文','修改')
+ const result=await s.call('file:save',{id,path:file,name:'existing.md',text,savedText:original,origin:'file'})
+ assert.equal(result.path,file);assert.equal(result.workspaceRoot,null);assert.equal(await fs.readFile(file,'utf8'),text)
+ await assert.rejects(fs.stat(path.join(s.root,'picture')),{code:'ENOENT'})
+ await assert.rejects(fs.stat(path.join(s.root,'existing')),{code:'ENOENT'})
+ assert.deepEqual(await s.call('image:location',{id,path:file,src:'已有素材/a%20space.png'}),{kind:'local',address:external})
+ assert.deepEqual(await s.call('image:location',{id,path:file,src:data}),{kind:'embedded'})
+ s.setSave(path.join(s.root,'copy.md'))
+ const bundle=await s.call('file:save',{id,path:file,name:'existing.md',text,saveAs:true})
+ assert.equal(bundle.path,path.join(s.root,'copy','copy.md'));assert.equal(await fs.readFile(file,'utf8'),text)
+ assert.equal(imageNodes(bundle.text).filter(node=>node.url.startsWith('picture/')).length,2)
+ assert.deepEqual(await fs.readFile(external),png)
 })
-test('missing images and cancelled save leave the local original intact without staging',async()=>{
+test('missing linked images permit in-place edits but prevent incomplete bundles',async()=>{
  const s=await service(),file=path.join(s.root,'keep.md'),id='failure-00001';await fs.writeFile(file,'ORIGINAL')
  s.setOpen([file]);await s.call('file:open');const stage=await s.call('draft:sync',{id,path:file,text:'UNSAVED'})
- s.setChoice(2);assert.equal(await s.call('file:save',{id,path:file,text:'![x](missing.png)',origin:'file'}),null)
- s.setChoice(0);await assert.rejects(s.call('file:save',{id,path:file,text:'![x](missing.png)',origin:'file'}),/无法整理图片/)
- assert.equal(stage.skipped,true);assert.equal(await fs.readFile(file,'utf8'),'ORIGINAL');await assert.rejects(fs.stat(path.join(s.root,'drafts',id)),{code:'ENOENT'})
+ const text='![x](missing.png)'
+ await s.call('file:save',{id,path:file,text,origin:'file'})
+ s.setSave(path.join(s.root,'copy.md'))
+ await assert.rejects(s.call('file:save',{id,path:file,text,saveAs:true}),/无法整理图片/)
+ assert.equal(stage.skipped,true);assert.equal(await fs.readFile(file,'utf8'),text)
+ await assert.rejects(fs.stat(path.join(s.root,'copy')),{code:'ENOENT'})
 })
 test('ZIP export contains current Markdown and picture resources without modifying originals or temporary drafts',async()=>{
  const s=await service(),id='archive-00001';const stage=await s.call('draft:sync',{id,text:'DRAFT'})

@@ -5,6 +5,7 @@ const {_electron}=require('@playwright/test'),assert=require('node:assert/strict
  try{
   const page=await app.firstWindow(),errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error(e.stack)});await page.waitForSelector('.prose')
   await app.evaluate(({BrowserWindow,dialog})=>{const w=BrowserWindow.getAllWindows()[0];w.show();w.focus();dialog.showMessageBoxSync=()=>1})
+  await page.getByRole('button',{name:'新建文档',exact:true}).click()
   const mode=async name=>{await page.getByRole('button',{name,exact:true}).click();await page.evaluate(()=>new Promise(requestAnimationFrame))},source=page.getByRole('textbox',{name:'Markdown 源码'}),table=page.locator('.prose table')
   const load=async text=>{await mode('源码');await source.fill(text);await mode('编辑')}
   const insert=async(header=false)=>{await page.getByRole('button',{name:'插入表格',exact:true}).click();await page.getByRole('checkbox',{name:'首行设为标题行'}).setChecked(header);await page.getByRole('button',{name:'2 行 2 列',exact:true}).click();if(!await source.isVisible())assert.equal(await table.locator('tr').count(),2,await page.locator('.prose').innerHTML())}
