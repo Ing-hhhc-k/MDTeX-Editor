@@ -1,3 +1,4 @@
+const {fileAction,selectTheme}=require('./file-menu.cjs')
 const {_electron}=require('@playwright/test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path')
 ;(async()=>{
  const env={...process.env,MDTEX_TEST:'1'};delete env.ELECTRON_RUN_AS_NODE
@@ -40,9 +41,9 @@ const {_electron}=require('@playwright/test'),assert=require('node:assert/strict
   // Code stays out of paragraph alignment; real save/reopen retains chosen layout.
   await load('```python\nprint(1)\n```');await focus(page.locator('.code-wrapper code'));assert.equal(await page.getByRole('button',{name:'段落居中',exact:true}).isDisabled(),true)
   await load('<p style="text-align: center">saved centered</p>\n\n<p style="text-align: right">saved right</p>\n\nnormal left')
-  const dir=path.resolve('test-results/layout-'+Date.now());await fs.mkdir(dir,{recursive:true});const dest=path.join(dir,'layout.md');await app.evaluate(({dialog},file)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:file})},dest);await page.keyboard.press('Control+Shift+s');await page.getByRole('tab',{name:/layout.md/}).waitFor();const saved=path.join(dir,'layout','layout.md');assert.match(await fs.readFile(saved,'utf8'),/text-align: center/)
-  await app.evaluate(({dialog},file)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]})},saved);await mode('打开md文档');assert.equal(await css(page.locator('.prose > p').filter({hasText:'saved centered'})),'center');assert.equal(await css(page.locator('.prose > p').filter({hasText:'saved right'})),'right');assert.equal(await css(page.locator('.prose > p').filter({hasText:'normal left'})),'left')
-  await page.getByRole('combobox',{name:'主题'}).selectOption('dark');await fs.mkdir('test-results',{recursive:true});await page.screenshot({path:'test-results/paragraph-layout.png'});assert.deepEqual(errors,[])
+  const dir=path.resolve('test-results/layout-'+Date.now());await fs.mkdir(dir,{recursive:true});const dest=path.join(dir,'layout.md');await app.evaluate(({dialog},file)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:file})},dest);await page.keyboard.press('Control+Shift+s');await page.getByRole('tab',{name:/layout.md/}).waitFor();const saved=dest;assert.match(await fs.readFile(saved,'utf8'),/text-align: center/)
+  await app.evaluate(({dialog},file)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]})},saved);await fileAction(page,'打开md文档');assert.equal(await css(page.locator('.prose > p').filter({hasText:'saved centered'})),'center');assert.equal(await css(page.locator('.prose > p').filter({hasText:'saved right'})),'right');assert.equal(await css(page.locator('.prose > p').filter({hasText:'normal left'})),'left')
+  await selectTheme(page,'dark');await fs.mkdir('test-results',{recursive:true});await page.screenshot({path:'test-results/paragraph-layout.png'});assert.deepEqual(errors,[])
   console.log('PASS: default-centered display math with left-aligned surrounding text, surrounding text unchanged, scoped/batch paragraph and heading alignment, undo/redo, math/marks, read/source/split, table/list layout, code protection and native save/reopen')
  }finally{await app.evaluate(({BrowserWindow,app})=>{for(const w of BrowserWindow.getAllWindows())w.destroy();app.quit()}).catch(()=>{});await app.close().catch(()=>{})}
 })().catch(error=>{console.error(error);process.exitCode=1})

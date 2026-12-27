@@ -1,3 +1,4 @@
+const {selectTheme}=require('./file-menu.cjs')
 const {_electron,expect}=require('@playwright/test'),assert=require('node:assert/strict'),path=require('node:path'),fs=require('node:fs/promises')
 ;(async()=>{
  const env={...process.env,MDTEX_TEST:'1'};delete env.ELECTRON_RUN_AS_NODE
@@ -91,7 +92,7 @@ const {_electron,expect}=require('@playwright/test'),assert=require('node:assert
   await app.evaluate(()=>{global.__mdtexCopyFails=false});await copy(blocks.first(),'a\n\n')
   const invalid=await page.evaluate(async()=>{try{await window.desktop.copyText({bad:true});return false}catch{return true}});assert.equal(invalid,true)
   // Check legibility and alignment in the dark theme at a different zoom.
-  await load('```javascript\nconst answer = 42;\n\nconsole.log(answer);\n```');await page.getByRole('combobox',{name:'主题'}).selectOption('dark');await page.getByRole('button',{name:'放大页面',exact:true}).click();assert.equal(await numbers(blocks.first()),'1\n2\n3');await copy(blocks.first(),'const answer = 42;\n\nconsole.log(answer);')
+  await load('```javascript\nconst answer = 42;\n\nconsole.log(answer);\n```');await selectTheme(page,'dark');await page.getByRole('button',{name:'放大页面',exact:true}).click();assert.equal(await numbers(blocks.first()),'1\n2\n3');await copy(blocks.first(),'const answer = 42;\n\nconsole.log(answer);')
   await fs.mkdir('test-results',{recursive:true});await page.screenshot({path:'test-results/code-blocks-dark.png'});assert.deepEqual(errors,[])
   console.log('PASS: newline/empty/trailing/CRLF numbering, live Enter/Backspace, soft wrapping without extra numbers, table/header/column/page/window/zoom reflow and alignment, exact native copy, independent blocks, read/fold/split, language change, Markdown round-trip, retry and dark theme')
  }finally{await app.evaluate(({BrowserWindow,app})=>{for(const w of BrowserWindow.getAllWindows())w.destroy();app.quit()}).catch(()=>{});await app.close().catch(()=>{})}

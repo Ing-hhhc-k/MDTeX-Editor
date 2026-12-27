@@ -39,6 +39,29 @@ app.whenReady().then(async () => {
   registerUpdates({app,ipcMain,net,shell,getWindow:()=>win,storage,beforeQuit:()=>{updating=true}})
   ipcMain.handle('app:theme',(event,theme)=>{if(event.sender!==win.webContents||!['system','light','dark'].includes(theme))throw new Error('无效主题');nativeTheme.themeSource=theme;win.setBackgroundColor(nativeTheme.shouldUseDarkColors?'#262626':'#fff');return true})
   const documents=await createDocuments({app,ipcMain,dialog,shell,getWindow:()=>win,authorizedPaths})
+  let exportingPdf=false
+  ipcMain.handle('file:export-pdf',async(event,name)=>{
+    if(event.sender!==win.webContents||typeof name!=='string')throw new Error('无效文档或来源')
+    if(exportingPdf)throw new Error('正在导出 PDF')
+    exportingPdf=true
+    try{
+      const defaultPath=path.basename(name).replace(/\.md$/i,'')+'.pdf'
+      const result=await dialog.showSaveDialog(win,{title:'另存为 PDF',defaultPath,filters:[{name:'PDF 文档',extensions:['pdf']}]})
+      if(result.canceled||!result.filePath)return null
+      if(!/\.pdf$/i.test(result.filePath))throw new Error('保存目标必须为 .pdf 文件')
+      const background=win.getBackgroundColor()
+      win.setBackgroundColor('#ffffff')
+      let bytes
+      try{
+        bytes=await event.sender.printToPDF({pageSize:'A4',printBackground:true,preferCSSPageSize:true})
+      }finally{
+        if(!win.isDestroyed())win.setBackgroundColor(background)
+      }
+      const {atomicWrite}=await import('./assets.mjs')
+      await atomicWrite(result.filePath,bytes)
+      return {path:result.filePath}
+    }finally{exportingPdf=false}
+  })
   storage.setSession(await documents.initializeSession(storage.bootstrap.session))
   storage.setHydrator(documents.hydrateSession)
   ipcMain.handle('app:finish-close',event=>{if(event.sender!==win.webContents||!closePending)return false;closePending=false;closeAllowed=true;win.close();return true})

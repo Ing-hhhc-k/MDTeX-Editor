@@ -74,6 +74,10 @@ jobs:
         env:
           MDTEX_PACKAGED_TEST: '1'
         run: node tests/v056.cjs
+      - name: Verify packaged file menu, Mermaid and PDF export
+        env:
+          MDTEX_PACKAGED_TEST: '1'
+        run: node tests/v057.cjs
       - name: Publish Windows ZIP
         shell: pwsh
         env:

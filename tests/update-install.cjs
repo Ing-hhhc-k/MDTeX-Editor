@@ -1,3 +1,4 @@
+const {fileAction}=require('./file-menu.cjs')
 const {_electron}=require('@playwright/test'),fs=require('node:fs/promises'),path=require('node:path'),crypto=require('node:crypto'),assert=require('node:assert/strict'),{zipSync,unzipSync}=require('fflate'),{execFileSync}=require('node:child_process')
 ;(async()=>{
  const version=require('../package.json').version,next=version.split('.').map(Number);next[2]++;const nextVersion=next.join('.')
@@ -16,7 +17,7 @@ const {_electron}=require('@playwright/test'),fs=require('node:fs/promises'),pat
   },{digest,archiveURL:require('node:url').pathToFileURL(archive).href,size:bytes.length,nextVersion})
   await page.getByRole('button',{name:'新建文档',exact:true}).click();await page.getByRole('tab',{name:/未命名文档/}).waitFor();const id=await page.evaluate(()=>window.mdtexImageContext.id)
   await page.getByRole('button',{name:'源码',exact:true}).click();await page.getByRole('textbox',{name:'Markdown 源码'}).fill('# 自动更新保留草稿\n\n最后一次编辑')
-  await page.getByRole('button',{name:/检查更新|发现新版本/,exact:true}).click();const install=page.getByRole('button',{name:'更新并重启',exact:true});await install.waitFor();assert.equal(await install.isEnabled(),true);await install.click()
+  await fileAction(page,/检查更新|发现新版本/);const install=page.getByRole('button',{name:'更新并重启',exact:true});await install.waitFor();assert.equal(await install.isEnabled(),true);await install.click()
   const updates=path.join(data,'updates');let work,status
   for(let i=0;i<180;i++){
    const dirs=await fs.readdir(updates).catch(()=>[]);if(dirs.length)work=path.join(updates,dirs[0])

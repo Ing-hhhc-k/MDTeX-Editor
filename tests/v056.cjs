@@ -1,3 +1,4 @@
+const {fileAction}=require('./file-menu.cjs')
 const {_electron,expect}=require('@playwright/test')
 const assert=require('node:assert/strict')
 const fs=require('node:fs/promises')
@@ -36,7 +37,7 @@ async function main(){
     }
     const open=async file=>{
       await app.evaluate(({dialog},file)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]})},file)
-      await button('打开md文档').click()
+      await fileAction(page,'打开md文档')
       await expect(page.getByRole('tab',{name:new RegExp(path.basename(file))})).toHaveAttribute('aria-selected','true')
     }
     const activate=async name=>{
@@ -88,7 +89,7 @@ async function main(){
     })
     await select()
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
-    const top=await pane.evaluate(el=>{el.scrollTop=2300;return el.scrollTop})
+    const top=await pane.evaluate(el=>{el.scrollTo({top:2300,behavior:'instant'});return el.scrollTop})
     await open(second)
     await expect.poll(()=>pane.evaluate(el=>el.scrollTop)).toBeLessThan(12)
     await activate('long.md')
@@ -117,6 +118,7 @@ async function main(){
     await assert.rejects(fs.stat(path.join(root,'long')),{code:'ENOENT'})
     await app.evaluate(({dialog},file)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:file})},path.join(root,'export.md'))
     await button('另存为 Ctrl+Shift+S').click()
+    await button('另存为 Markdown').click()
     await expect(page.getByRole('tab',{name:/export.md/})).toHaveAttribute('aria-selected','true')
     assert.match(await fs.readFile(path.join(root,'export','export.md'),'utf8'),/picture\//)
     assert.deepEqual(await fs.readFile(image),imageBytes)

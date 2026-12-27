@@ -1,3 +1,4 @@
+const {fileAction}=require('./file-menu.cjs')
 const {_electron}=require('@playwright/test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path')
 ;(async()=>{
  const env={...process.env,MDTEX_TEST:'1'};delete env.ELECTRON_RUN_AS_NODE
@@ -32,7 +33,26 @@ const {_electron}=require('@playwright/test'),assert=require('node:assert/strict
   await mode('源码');await mode('编辑');assert.equal(await table.locator('strong').innerText(),'bold & <text>');assert.equal(await table.locator('code').innerText(),'a|b');assert.equal(await table.locator('.inlineMath').count(),1)
   const dir=path.resolve('test-results/table-save-'+Date.now());await fs.mkdir(dir,{recursive:true});const dest=path.join(dir,'table.md')
   await app.evaluate(({dialog},file)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:file})},dest);await page.keyboard.press('Control+Shift+s');await page.waitForFunction(()=>document.querySelector('.toast')?.textContent.includes('已保存'))
-  const savedPath=path.join(dir,'table','table.md');const saved=await fs.readFile(savedPath,'utf8');assert.match(saved,/<td/);assert.doesNotMatch(saved,/<th[ >]/);await app.evaluate(({dialog},file)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]})},savedPath);await mode('打开md文档');assert.equal(await table.locator('th').count(),0);assert.equal(await table.locator('strong').innerText(),'bold & <text>')
+  const saved=await fs.readFile(dest,'utf8');assert.match(saved,/<td/);assert.doesNotMatch(saved,/<th[ >]/)
+  await assert.rejects(fs.stat(path.join(dir,'table')),{code:'ENOENT'})
+  await app.evaluate(({dialog},file)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]})},dest);await fileAction(page,'打开md文档');assert.equal(await table.locator('th').count(),0);assert.equal(await table.locator('strong').innerText(),'bold & <text>')
+
+  const pasteTable=(target,html)=>target.evaluate((el,html)=>{
+    const data=new DataTransfer();data.setData('text/html',html);data.setData('text/plain','名称\t内容\n甲\tA|B')
+    el.dispatchEvent(new KeyboardEvent('keydown',{key:'v',ctrlKey:true,bubbles:true}))
+    el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}))
+  },html)
+  const clipboard='<html><body><!--StartFragment--><table><tr><td>名称</td><td>内容</td></tr><tr><td><strong>甲</strong></td><td>A|B</td></tr></table><!--EndFragment--></body></html>'
+  await load('');const prose=page.locator('.prose');await prose.focus();await pasteTable(prose,clipboard)
+  assert.equal(await table.locator('th').count(),2,await prose.innerHTML())
+  await mode('源码');const pipe=await source.inputValue()
+  assert.match(pipe,/^\|\s*名称\s*\|\s*内容\s*\|/m);assert.match(pipe,/\*\*甲\*\*/);assert.match(pipe,/A\\\|B/);assert.doesNotMatch(pipe,/<table/)
+  await source.fill('before\nafter');await source.evaluate(el=>el.setSelectionRange(7,7));await pasteTable(source,clipboard)
+  assert.equal((await source.inputValue()).trim(),`before\n\n${pipe.trim()}\n\nafter`)
+  await mode('编辑');assert.equal(await table.locator('td').last().innerText(),'A|B')
+  await load('');await prose.focus();await pasteTable(prose,'<table><tr><th colspan="2">合并标题</th></tr><tr><td>甲</td><td>乙</td></tr></table>')
+  await mode('源码');assert.match(await source.inputValue(),/<th colspan="2">/)
+  await mode('编辑');assert.equal(await table.locator('th').first().getAttribute('colspan'),'2')
   assert.deepEqual(errors,[]);await page.screenshot({path:'test-results/tables-053.png'});console.log('PASS: empty/selected/boundary keyboard deletion, undo, cell text protection, partial/full selections, optional header, exact dimensions, rich content, source/read/split and save/reopen')
  }finally{await app.evaluate(({BrowserWindow,app})=>{for(const w of BrowserWindow.getAllWindows())w.destroy();app.quit()}).catch(()=>{});await app.close().catch(()=>{})}
 })().catch(error=>{console.error(error);process.exitCode=1})

@@ -1,7 +1,29 @@
 import { Table } from '@tiptap/extension-table'
-import { DOMSerializer } from '@tiptap/pm/model'
+import { DOMSerializer, Fragment } from '@tiptap/pm/model'
 import { NodeSelection } from '@tiptap/pm/state'
 import { toggleHeader } from '@tiptap/pm/tables'
+
+function fitsMarkdownTable(table) {
+  return table.children.every((row, index) => row.children.every(cell => {
+    const paragraph = cell.firstChild
+    return (index === 0 || cell.type.name === 'tableCell')
+      && cell.attrs.colspan === 1 && cell.attrs.rowspan === 1
+      && cell.childCount === 1 && paragraph.type.name === 'paragraph' && !paragraph.attrs.textAlign
+  }))
+}
+
+export function normalizePastedTables(fragment) {
+  const children = fragment.content.map(node => {
+    if (node.type.name !== 'table') return node.isLeaf ? node : node.copy(normalizePastedTables(node.content))
+    const firstRow = node.firstChild
+    const headerType = node.type.schema.nodes.tableHeader
+    if (!firstRow || firstRow.children.every(cell => cell.type === headerType) || !fitsMarkdownTable(node)) return node
+    // A pipe table requires a header. Use the first row without adding cells.
+    const header = firstRow.copy(Fragment.fromArray(firstRow.children.map(cell => headerType.create(cell.attrs, cell.content))))
+    return node.copy(node.content.replaceChild(0, header))
+  })
+  return children.some((node, index) => node !== fragment.child(index)) ? Fragment.fromArray(children) : fragment
+}
 
 function removeTable(editor, backwards) {
   if (!editor.isEditable) return false
@@ -87,11 +109,10 @@ export function createEditableTable() {
   renderMarkdown(node, helpers) {
     // GFM requires a header row. HTML is valid Markdown and preserves tables
     // without headers, without injecting a synthetic blank row on every reload.
-    const standardHeader = node.content?.[0]?.content?.every(cell => cell.type === 'tableHeader')
-      && node.content.slice(1).every(row => row.content.every(cell => cell.type === 'tableCell'))
-    const simpleCells = node.content?.every(row => row.content.every(cell => cell.content?.length === 1 && cell.content[0].type === 'paragraph' && !cell.content[0].attrs?.textAlign))
-    if (standardHeader && simpleCells) return this.parent(node, helpers)
-    const dom = DOMSerializer.fromSchema(schema).serializeNode(schema.nodeFromJSON(node))
+    const table = schema.nodeFromJSON(node)
+    const standardHeader = table.firstChild?.children.every(cell => cell.type.name === 'tableHeader')
+    if (standardHeader && fitsMarkdownTable(table)) return this.parent(node, helpers)
+    const dom = DOMSerializer.fromSchema(schema).serializeNode(table)
     // Numeric entities keep code blank lines inside a single HTML block in
     // other Markdown readers too, while DOM parsing restores the exact text.
     return dom.outerHTML.replace(/\r/g, '&#13;').replace(/\n/g, '&#10;')

@@ -1,3 +1,4 @@
+const {fileAction,selectTheme}=require('./file-menu.cjs')
 const {_electron,expect}=require('@playwright/test'),assert=require('node:assert/strict'),path=require('node:path'),fs=require('node:fs/promises')
 ;(async()=>{
  const root=path.resolve('test-results/v055-'+Date.now());await fs.mkdir(root,{recursive:true});const file=path.join(root,'latest.md'),second=path.join(root,'second.md');await fs.writeFile(file,'# First disk');await fs.writeFile(second,'# Second disk')
@@ -5,7 +6,7 @@ const {_electron,expect}=require('@playwright/test'),assert=require('node:assert
  const app=await _electron.launch({executablePath:process.env.MDTEX_PACKAGED_TEST?path.resolve('MDTeX.exe'):undefined,args:process.env.MDTEX_PACKAGED_TEST?[]:['.'],env,timeout:60000})
  try{
   const page=await app.firstWindow(),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.waitForSelector('.prose');await app.evaluate(({BrowserWindow,dialog})=>{const w=BrowserWindow.getAllWindows()[0];w.show();w.focus();global.choice=0;dialog.showMessageBox=async()=>({response:global.choice});dialog.showMessageBoxSync=()=>1})
-  const mode=async name=>{await page.getByRole('button',{name,exact:true}).click();await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))},source=page.getByRole('textbox',{name:'Markdown 源码'}),open=async file=>{await app.evaluate(({dialog},file)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]})},file);await page.getByRole('button',{name:'打开md文档',exact:true}).click()}
+  const mode=async name=>{await page.getByRole('button',{name,exact:true}).click();await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))},source=page.getByRole('textbox',{name:'Markdown 源码'}),open=async file=>{await app.evaluate(({dialog},file)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]})},file);await fileAction(page,'打开md文档')}
   await open(file);await mode('源码');await expect(source).toHaveValue('# First disk');await fs.writeFile(file,'# Changed externally');await expect(source).toHaveValue('# Changed externally',{timeout:6000})
   await open(second);await fs.writeFile(file,'# Changed while inactive');await page.getByRole('tab',{name:/latest.md/}).click();await expect(source).toHaveValue('# Changed while inactive')
   await fs.writeFile(file,'# Reopened latest');await open(file);await expect(source).toHaveValue('# Reopened latest')
@@ -21,7 +22,7 @@ const {_electron,expect}=require('@playwright/test'),assert=require('node:assert
   await scrollToHeading(0);await expect(selected).toHaveText('Chapter One');await scrollToHeading(1);await expect(selected).toHaveText('Chapter Two');await scrollToHeading(2);await expect(selected).toHaveText('Chapter Three')
   await mode('阅读');await scrollToHeading(1);await expect(selected).toHaveText('Chapter Two');await page.locator('.outline button').filter({hasText:'Chapter Three'}).click();await expect(selected).toHaveText('Chapter Three')
   await mode('源码');await source.evaluate(el=>{el.scrollTop=0});await expect(selected).toHaveText('Chapter One');await source.evaluate(el=>{el.scrollTop=el.scrollHeight});await expect(selected).toHaveText('Chapter Three');await page.locator('.outline button').filter({hasText:'Chapter Two'}).click();await expect(selected).toHaveText('Chapter Two');await expect(page.getByRole('button',{name:'阅读',exact:true})).toHaveClass(/selected/)
-  await page.getByRole('combobox',{name:'主题'}).selectOption('dark');await page.screenshot({path:path.join(root,'outline-dark.png')});await page.getByRole('combobox',{name:'主题'}).selectOption('light');await page.screenshot({path:path.join(root,'outline-light.png')})
+  await selectTheme(page,'dark');await page.screenshot({path:path.join(root,'outline-dark.png')});await selectTheme(page,'light');await page.screenshot({path:path.join(root,'outline-light.png')})
   assert.deepEqual(errors,[]);console.log('PASS: clean external refresh, inactive/reopened tabs, dirty conflict keep/cancel/reload, fresh disk after renderer restart, outline tracks edit/read/source and navigation')
  }finally{await app.evaluate(({BrowserWindow,app})=>{for(const w of BrowserWindow.getAllWindows())w.destroy();app.quit()}).catch(()=>{});await app.close().catch(()=>{})}
 })().catch(error=>{console.error(error);process.exitCode=1})

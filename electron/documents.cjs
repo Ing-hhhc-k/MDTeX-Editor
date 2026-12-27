@@ -18,7 +18,14 @@ async function createDocuments({app,ipcMain,dialog,shell,getWindow,authorizedPat
   const sourceBase=data=>{ensurePath(data.path);return data.path?path.dirname(data.path):dirFor(data.id)}
   const managed=file=>typeof file==='string'&&path.dirname(path.dirname(path.resolve(file)))===defaultRoot&&/^[a-z\d-]{8,80}$/i.test(path.basename(path.dirname(file)))&&/\.md$/i.test(file)
   function defaultPath(data){dirFor(data.id);const name=path.basename(data.name||'未命名文档.md').replace(/[\\/:*?"<>|]/g,'_').replace(/\.md$/i,'')+'.md';return path.join(defaultRoot,data.id,name)}
-  async function read(file){ensurePath(file);if((await fs.stat(file)).size>20*1024*1024)throw Error('文件超过 20 MB');return {path:file,name:path.basename(file),text:await fs.readFile(file,'utf8'),origin:managed(file)?'data':'file'}}
+  async function readSelectedFile(file) {
+    if ((await fs.stat(file)).size > 20*1024*1024) throw Error('文件超过 20 MB')
+    return {path:file, name:path.basename(file), text:await fs.readFile(file,'utf8'), origin:managed(file)?'data':'file'}
+  }
+  async function read(file) {
+    ensurePath(file)
+    return readSelectedFile(file)
+  }
   async function listDefaults(){
     const list=[];let folders=[];try{folders=await fs.readdir(defaultRoot,{withFileTypes:true})}catch(e){if(e.code!=='ENOENT')throw e}
     for(const folder of folders){if(!folder.isDirectory()||folder.isSymbolicLink()||!/^[a-z\d-]{8,80}$/i.test(folder.name))continue
@@ -56,7 +63,29 @@ async function createDocuments({app,ipcMain,dialog,shell,getWindow,authorizedPat
     const address=data.path?assets.localImagePath(data.src,base):data.src
     return {kind:'local',address}
   })
-  handle('file:open',async()=>{const result=await dialog.showOpenDialog(getWindow(),{properties:['openFile'],filters:[{name:'Markdown 文档',extensions:['md']}]});if(result.canceled)return null;const file=result.filePaths[0];if(!/\.md$/i.test(file))throw new Error('只支持 Markdown 文档');await remember(file);return read(file)})
+  handle('file:open', async () => {
+    const result = await dialog.showOpenDialog(getWindow(), {
+      properties: ['openFile', 'multiSelections'],
+      filters: [{name: 'Markdown 文档', extensions: ['md']}],
+    })
+    if (result.canceled) return null
+    const files = [], errors = []
+    for (const file of new Set(result.filePaths)) {
+      if (!/\.md$/i.test(file)) {
+        errors.push(path.basename(file) + ' 仅支持 .md 文档')
+        continue
+      }
+      try {
+        files.push(await readSelectedFile(file))
+        authorizedPaths.add(file)
+        known.add(file)
+      } catch (error) {
+        errors.push(path.basename(file) + ' ' + error.message)
+      }
+    }
+    if (files.length) await persist()
+    return {files, errors}
+  })
   handle('file:save',data=>lock(data.id,async()=>{
     if(typeof data.text!=='string')throw new Error('无效内容')
     const originalBase=sourceBase(data),original=data.path
@@ -64,9 +93,11 @@ async function createDocuments({app,ipcMain,dialog,shell,getWindow,authorizedPat
     if(!original&&!data.saveAs)target=defaultPath(data)
     else if(data.saveAs) {
       const name=path.basename(data.name||'未命名文档.md').replace(/\.md$/i,'')+'.md'
-      const result=await dialog.showSaveDialog(getWindow(),{title:'保存为文档文件夹（创建同名文件夹及 picture）',defaultPath:name,filters:[{name:'Markdown 文档文件夹',extensions:['md']}]})
+      bundle=Boolean(original&&!managed(original))||assets.imageNodes(data.text).some(image=>!assets.remoteImage(image.url))
+      const title=bundle?'保存为文档文件夹（本地图片将整理到 picture）':'另存为 Markdown 文档'
+      const result=await dialog.showSaveDialog(getWindow(),{title,defaultPath:name,filters:[{name:'Markdown 文档',extensions:['md']}]})
       if(result.canceled)return null
-      target=result.filePath;bundle=true
+      target=result.filePath
     }
     if(!/\.md$/i.test(target))throw new Error('保存目标必须为 .md 后缀，其他文件不会修改')
     if(bundle)target=path.join(path.dirname(target),path.basename(target,path.extname(target)),path.basename(target))

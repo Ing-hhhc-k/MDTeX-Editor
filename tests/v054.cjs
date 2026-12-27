@@ -1,3 +1,4 @@
+const {fileAction}=require('./file-menu.cjs')
 const {_electron,expect}=require('@playwright/test'),assert=require('node:assert/strict'),path=require('node:path'),fs=require('node:fs/promises')
 ;(async()=>{
  const env={...process.env,MDTEX_TEST:'1'};delete env.ELECTRON_RUN_AS_NODE
@@ -21,7 +22,7 @@ const {_electron,expect}=require('@playwright/test'),assert=require('node:assert
   await mode('源码');await source.fill(raw);await sourceCaret(raw.lastIndexOf('duplicate')+3);await mode('编辑');cursor=await richCursor();assert.equal(cursor.text,'Same duplicate paragraph.');assert.ok(cursor.from>30)
   await mode('源码');let codeAt=(await source.inputValue()).indexOf('second_unique')+6;await sourceCaret(codeAt);await mode('编辑');assert.equal((await richCursor()).offset,'a = 1\nsecond'.length);await mode('源码');assert.equal(await source.evaluate(el=>el.selectionStart),(await source.inputValue()).indexOf('second_unique')+6)
   await mode('编辑');await fs.mkdir('test-results',{recursive:true});const file=path.resolve('test-results/original-cursor.md');await fs.writeFile(file,raw)
-  await app.evaluate(({dialog},file)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]})},file);await mode('打开md文档')
+  await app.evaluate(({dialog},file)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]})},file);await fileAction(page,'打开md文档')
   await page.evaluate(()=>{const e=document.querySelector('.prose').editor;let last;e.state.doc.descendants((n,p)=>{if(n.isText&&n.text==='duplicate')last=p});e.commands.focus(last+3)})
   await mode('源码');assert.equal(await source.inputValue(),raw);assert.equal(await source.evaluate(el=>el.selectionStart),raw.lastIndexOf('duplicate')+3)
   // Split-view switching follows whichever editing pane was last active.

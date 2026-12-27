@@ -104,6 +104,15 @@ test('ordinary save preserves existing image locations while Save As bundles the
  assert.equal(imageNodes(bundle.text).filter(node=>node.url.startsWith('picture/')).length,2)
  assert.deepEqual(await fs.readFile(external),png)
 })
+test('Save As writes a new document with only network images directly to the selected file',async()=>{
+ const s=await service(),id='new-remote-001',file=path.join(s.root,'standalone.md')
+ const text='# 新建\n\n![online](https://example.com/image.png)\n\n`![code](missing.png)`'
+ s.setSave(file)
+ const result=await s.call('file:save',{id,text,name:'standalone.md',origin:'untitled',saveAs:true})
+ assert.equal(result.path,file);assert.equal(result.workspaceRoot,null);assert.equal(await fs.readFile(file,'utf8'),text)
+ await assert.rejects(fs.stat(path.join(s.root,'standalone')),{code:'ENOENT'})
+ await assert.rejects(fs.stat(path.join(s.root,'picture')),{code:'ENOENT'})
+})
 test('missing linked images permit in-place edits but prevent incomplete bundles',async()=>{
  const s=await service(),file=path.join(s.root,'keep.md'),id='failure-00001';await fs.writeFile(file,'ORIGINAL')
  s.setOpen([file]);await s.call('file:open');const stage=await s.call('draft:sync',{id,path:file,text:'UNSAVED'})

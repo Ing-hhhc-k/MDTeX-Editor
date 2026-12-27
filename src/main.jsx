@@ -10,4 +10,5 @@ import './highlight.css'
 import './workspace.css'
 import './tabs.css'
 import './theme.css'
+import './file-tools.css'
 createRoot(document.getElementById('root')).render(<App />)

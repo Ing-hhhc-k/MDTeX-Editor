@@ -11,6 +11,8 @@ import { OrderedList } from '@tiptap/extension-list'
 import katex from 'katex'
 import { headingEdits, numberPrefix } from './numbering'
 import useCodeLineTops from './useCodeLineTops'
+import MermaidPreview from './MermaidPreview'
+import { stripClipboardBlankLines } from './clipboard'
 
 export function mathHTML(latex, displayMode = false) {
   return katex.renderToString(latex || '\\square', { displayMode, throwOnError: false, trust: false, strict: 'ignore' })
@@ -84,7 +86,7 @@ function mathNode(block) {
       return block ? [new Plugin({props:{handlePaste:(view,event)=>{
         const text=event.clipboardData?.getData('text/plain')||''
         if(!this.editor.isEditable||view.state.selection.$from.parent.type.spec.code||event.clipboardData?.getData('text/html')||!text.includes('$$'))return false
-        return this.editor.commands.insertContent(text,{contentType:'markdown'})
+        return this.editor.commands.insertContent(stripClipboardBlankLines(text),{contentType:'markdown'})
       }}})] : []
     },
   })
@@ -97,18 +99,21 @@ lowlight.register({ powershell, matlab, latex })
 const languages = [['plaintext', '纯文本'], ['python', 'Python'], ['javascript', 'JavaScript'], ['typescript', 'TypeScript'], ['java', 'Java'], ['c', 'C'], ['cpp', 'C++'], ['csharp', 'C#'], ['go', 'Go'], ['rust', 'Rust'], ['sql', 'SQL'], ['bash', 'Shell / Bash'], ['powershell', 'PowerShell'], ['json', 'JSON'], ['xml', 'HTML / XML'], ['css', 'CSS'], ['yaml', 'YAML'], ['markdown', 'Markdown'], ['r', 'R'], ['matlab', 'MATLAB'], ['latex', 'LaTeX']]
 function CodeView({ node, editor, getPos, updateAttributes }) {
   const [collapsed, setCollapsed] = useState(false)
+  const [diagramSourceVisible,setDiagramSourceVisible]=useState(false)
   const [editable, setEditable] = useState(editor.isEditable)
   const [copyState, setCopyState] = useState('idle')
   const copyTimer = useRef(null)
   const bodyRef = useRef(null)
-  const lineTops = useCodeLineTops({ editor, getPos, text: node.textContent, bodyRef, collapsed })
+  const originalLanguage = node.attrs.language || 'plaintext'
+  const isMermaid=originalLanguage.toLowerCase()==='mermaid'
+  const codeCollapsed=!isMermaid&&collapsed
+  const lineTops = useCodeLineTops({ editor, getPos, text: node.textContent, bodyRef, collapsed:codeCollapsed })
   useEffect(() => () => clearTimeout(copyTimer.current), [])
   useEffect(() => {
     const update = () => setEditable(editor.isEditable)
     editor.on('update', update); update()
     return () => editor.off('update', update)
   }, [editor])
-  const originalLanguage = node.attrs.language || 'plaintext'
   const language = ({ py:'python', js:'javascript', ts:'typescript', html:'xml', sh:'bash', ps1:'powershell', tex:'latex', yml:'yaml', 'c++':'cpp', cs:'csharp', text:'plaintext', txt:'plaintext' })[originalLanguage] || originalLanguage
   const lineCount = node.textContent.split(/\r\n|\r|\n/).length
   async function copyCode() {
@@ -121,19 +126,20 @@ function CodeView({ node, editor, getPos, updateAttributes }) {
     } catch { setCopyState('failed') }
     copyTimer.current = setTimeout(() => setCopyState('idle'), 2000)
   }
-  return <NodeViewWrapper className={`code-wrapper ${collapsed ? 'is-collapsed' : ''}`}>
+  return <NodeViewWrapper className={`code-wrapper ${codeCollapsed?'is-collapsed':''}${isMermaid?' mermaid-block':''}${diagramSourceVisible?' mermaid-source-visible':''}`}>
+    {isMermaid&&<MermaidPreview source={node.textContent} sourceVisible={diagramSourceVisible} onToggleSource={()=>setDiagramSourceVisible(visible=>!visible)}/>}
     <div className="code-header" contentEditable={false}>
-      <select aria-label="代码语言" value={language} disabled={!editable} onChange={e => { if (editor.isEditable) updateAttributes({ language: e.target.value }) }}>{!languages.some(([value]) => value === language) && <option value={language}>{language}</option>}{languages.map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select>
+      <select aria-label="代码语言" value={isMermaid?'mermaid':language} disabled={!editable} onChange={e => { if (editor.isEditable) updateAttributes({ language: e.target.value }) }}>{!isMermaid&&!languages.some(([value]) => value === language) && <option value={language}>{language}</option>}{languages.map(([value,label]) => <option key={value} value={value}>{label}</option>)}<option value="mermaid">Mermaid</option></select>
       <div className="code-actions">
         <button className="code-copy" aria-label="复制代码" disabled={copyState === 'copying'} onMouseDown={e => e.preventDefault()} onClick={copyCode}><span role="status">{copyState === 'copied' ? '已复制' : copyState === 'failed' ? '复制失败，点击重试' : copyState === 'copying' ? '复制中…' : '复制代码'}</span></button>
-        <button onMouseDown={e => e.preventDefault()} onClick={() => setCollapsed(!collapsed)} aria-label={collapsed ? '展开代码' : '折叠代码'}>{collapsed ? '▸ 展开' : '▾ 折叠'} · {lineCount} 行</button>
+        {!isMermaid&&<button onMouseDown={e => e.preventDefault()} onClick={() => setCollapsed(!collapsed)} aria-label={collapsed ? '展开代码' : '折叠代码'}>{collapsed ? '▸ 展开' : '▾ 折叠'} · {lineCount} 行</button>}
       </div>
     </div>
     <div className="code-body" ref={bodyRef}>
       <div className="code-line-numbers" aria-hidden="true" contentEditable={false} style={{ width: `calc(${Math.max(2, String(lineCount).length)}ch + 24px)` }}>{Array.from({ length: lineCount }, (_,i) => <span className="code-line-number" key={i} style={{ top: 14 + (lineTops[i] ?? i * 23.625) }}>{i + 1}</span>)}</div>
       <pre><NodeViewContent as="code" style={{ whiteSpace: 'pre-wrap' }} className={`language-${originalLanguage}`}/></pre>
     </div>
-    {collapsed && <div className="code-folded" contentEditable={false} onClick={() => setCollapsed(false)}>代码已折叠 · 点击展开</div>}
+    {codeCollapsed && <div className="code-folded" contentEditable={false} onClick={() => setCollapsed(false)}>代码已折叠 · 点击展开</div>}
   </NodeViewWrapper>
 }
 export const FoldingCode = CodeBlockLowlight.extend({ addNodeView: () => ReactNodeViewRenderer(CodeView) }).configure({ lowlight, defaultLanguage: 'plaintext', enableTabIndentation: true, tabSize: 2 })
@@ -190,8 +196,8 @@ export const SequentialOrderedList = OrderedList.extend({
   },
   addProseMirrorPlugins() {
     return [new Plugin({props:{handlePaste:(view,event)=>{
-      if(event.clipboardData?.getData('text/html')?.trim())return false
-      const text=event.clipboardData?.getData('text/plain')||''
+      if(view.state.selection.$from.parent.type.spec.code||event.clipboardData?.getData('text/html')?.trim())return false
+      const text=stripClipboardBlankLines(event.clipboardData?.getData('text/plain')||'')
       if(!/^\s*\d+[.)]\s+/.test(text)||!(/\n[ \t]*\n/.test(text)))return false
       return this.editor.commands.insertContent(text,{contentType:'markdown'})
     }}}),...(this.parent?.()||[])]

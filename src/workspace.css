@@ -9,7 +9,7 @@
 .file-tree-row button:disabled{opacity:.55}.sidebar-footer{margin-top:12px;padding-top:12px}.outline,.draft-list{min-height:55px}
 .table-popover{position:fixed;z-index:70;background:var(--tone-fff,#fff);border:1px solid var(--tone-d6d6d6,#d6d6d6);border-radius:8px;padding:15px;box-shadow:0 8px 30px var(--tone-0002,#0002);width:282px}
 .table-popover strong{font-size:13px;font-weight:500}.table-popover small{font-size:11px;color:var(--tone-777,#777)}.table-popover .table-picker{margin:15px auto}.table-popover .table-picker button{width:25px;height:25px}.table-popover .table-picker .picked{background:var(--tone-ccc,#ccc);border-color:var(--tone-555,#555)}
-.formula-tabs{flex-wrap:wrap;gap:0}.formula-tabs button{padding:8px 11px}.formula-templates{max-height:250px}.format-bar{overflow-x:auto;flex-shrink:0}.toolbar-hint{display:none}
+.formula-tabs{flex-wrap:wrap;gap:0}.formula-tabs button{padding:8px 11px}.formula-templates{max-height:250px}.toolbar-hint{display:none}
 .sidebar{width:260px}.prose{font-size:16px}.mode-split .prose{font-size:15px}.tool{min-width:30px}.brand-mark{background:var(--tone-f5f5f5,#f5f5f5);color:var(--tone-222,#222)}.button.primary{background:var(--tone-333,#333)}.button.primary:hover{background:var(--tone-111,#111)}
 @media(max-width:1100px){.sidebar{width:220px}.insert-tools .tool{font-size:0;gap:0}.brand-caption{display:none}}
 

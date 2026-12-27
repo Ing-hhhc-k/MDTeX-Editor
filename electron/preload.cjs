@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld('desktop', {
   checkUpdate: options => ipcRenderer.invoke('app:check-update',options),
   downloadUpdate: () => ipcRenderer.invoke('app:download-update'),
   save: data => ipcRenderer.invoke('file:save', data),
+  exportPdf: name => ipcRenderer.invoke('file:export-pdf', name),
   draftSync: data => ipcRenderer.invoke('draft:sync', data),
   deleteDraft: data => ipcRenderer.invoke('draft:delete', data),
   detachDraft: data => ipcRenderer.invoke('draft:detach', data),
