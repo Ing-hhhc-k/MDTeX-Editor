@@ -23,7 +23,17 @@ const {_electron,expect}=require('@playwright/test'),assert=require('node:assert
   await mode('源码');let codeAt=(await source.inputValue()).indexOf('second_unique')+6;await sourceCaret(codeAt);await mode('编辑');assert.equal((await richCursor()).offset,'a = 1\nsecond'.length);await mode('源码');assert.equal(await source.evaluate(el=>el.selectionStart),(await source.inputValue()).indexOf('second_unique')+6)
   await mode('编辑');await fs.mkdir('test-results',{recursive:true});const file=path.resolve('test-results/original-cursor.md');await fs.writeFile(file,raw)
   await app.evaluate(({dialog},file)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]})},file);await fileAction(page,'打开md文档')
-  await page.evaluate(()=>{const e=document.querySelector('.prose').editor;let last;e.state.doc.descendants((n,p)=>{if(n.isText&&n.text==='duplicate')last=p});e.commands.focus(last+3)})
+  // The previous tab has identical content. Wait for the file open to finish
+  // before placing the caret in the newly active document.
+  await expect(page.getByRole('tab',{name:'original-cursor.md',exact:true})).toHaveAttribute('aria-selected','true')
+  const targetPosition=await page.evaluate(()=>{
+    const editor=document.querySelector('.prose').editor
+    let last
+    editor.state.doc.descendants((node,pos)=>{if(node.isText&&node.text==='duplicate')last=pos})
+    editor.commands.focus(last+3)
+    return last+3
+  })
+  await expect.poll(async()=>(await richCursor()).from).toBe(targetPosition)
   await mode('源码');assert.equal(await source.inputValue(),raw);assert.equal(await source.evaluate(el=>el.selectionStart),raw.lastIndexOf('duplicate')+3)
   // Split-view switching follows whichever editing pane was last active.
   await mode('分屏');await sourceCaret(raw.indexOf('second_unique')+6);await mode('编辑');assert.equal((await richCursor()).offset,'a = 1\nsecond'.length)
